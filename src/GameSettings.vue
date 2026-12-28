@@ -1,0 +1,35 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { Check, Settings, Timer } from '@lucide/vue'
+
+const timed = defineModel<boolean>('timed', { required: true })
+const dialog = ref<HTMLDialogElement>()
+</script>
+
+<template>
+  <button class="small" aria-label="Settings" data-testid="settings" @click="dialog?.showModal()">
+    <Settings/><span>Settings</span>
+  </button>
+  <dialog ref="dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">Game settings</h2>
+    <label class="setting">
+      <Timer/> Solo timer
+      <input type="checkbox" v-model="timed" data-testid="solo-timer">
+    </label>
+    <p>Turn on a 15-second limit per question. Take as long as you like to read each answer.</p>
+    <button class="mint wide" data-testid="done" @click="dialog?.close()"><Check/> Done</button>
+  </dialog>
+</template>
+
+<style scoped>
+p { font-size: .93rem; margin: .5rem 0 .9rem }
+.setting { display: flex; align-items: center; gap: .5rem; border: 2px solid var(--ink); padding: .7rem; border-radius: 14px; margin-top: .55rem; cursor: pointer }
+.setting:has(input:checked) { background: #f1edff }
+h2 { margin-bottom: 1.2rem }
+input { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: #51409c; cursor: pointer }
+input[type=checkbox] { margin-left: auto }
+@media(max-width: 610px) {
+  .small span { display: none }
+  .small { width: 46px }
+}
+</style>
