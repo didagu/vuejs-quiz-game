@@ -1,18 +1,33 @@
-import express from 'express'
-import { createServer } from 'node:http'
-import { attachGame } from './game.ts'
+import { QuizRoom } from './game.ts'
 
-const app = express()
-const server = createServer(app)
-attachGame(server)
-const production = process.argv.includes('--production')
-if (production) {
-  app.use(express.static('dist'))
-} else {
-  const { createServer: vite } = await import('vite')
-  const dev = await vite({ server: { middlewareMode: true, hmr: { server, path: '/vite-hmr' } } })
-  app.use(dev.middlewares)
+export { QuizRoom }
+
+interface Env {
+  ROOMS: DurableObjectNamespace<QuizRoom>
 }
-const port = Number(process.env.PORT ?? 5173)
-const host = (production && process.env.HOST) || '127.0.0.1'
-server.listen(port, host, () => console.log(`QuizBolt at http://${host}:${port}`))
+
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+function newCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join('')
+}
+
+export default {
+  fetch(request: Request, env: Env) {
+    const url = new URL(request.url)
+    const route = /^\/ws\/(new|[A-Z0-9]{6})$/.exec(url.pathname)
+    if (!route) return new Response('Not found', { status: 404 })
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('WebSocket required', { status: 426 })
+    }
+    const origin = request.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response('Origin mismatch', { status: 403 })
+
+    const creating = route[1] === 'new'
+    const code = creating ? newCode() : route[1]
+    const headers = new Headers(request.headers)
+    headers.set('X-Quiz-Code', code)
+    headers.set('X-Quiz-Create', creating ? '1' : '0')
+    return env.ROOMS.getByName(code).fetch(new Request(request, { headers }))
+  },
+} satisfies ExportedHandler<Env>

@@ -7,7 +7,15 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "types": ["node", "vite/client"]
+    "types": [
+      "node",
+      "vite/client"
+    ]
   },
-  "include": ["src", "server", "shared", "tests", "vite.config.ts"]
+  "include": [
+    "src",
+    "shared",
+    "tests",
+    "vite.config.ts"
+  ]
 }

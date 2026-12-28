@@ -1,36 +1,36 @@
 {
-  "name": "quiz-bolt",
+  "name": "quizbolt",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.19"
   },
   "scripts": {
-    "dev": "tsx server/index.ts",
+    "dev": "vite build && wrangler dev --local --port 5173",
     "serve": "npm run dev",
-    "build": "vue-tsc --noEmit && vite build",
-    "start": "tsx server/index.ts --production",
-    "test": "tsx --test tests/*.test.ts",
-    "demo": "tsx tests/demo.ts"
+    "build": "vue-tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
+    "start": "wrangler dev --local --port 5173",
+    "test": "vite build && tsx --test tests/*.test.ts",
+    "demo": "tsx tests/demo.ts",
+    "deploy:check": "npm run build && wrangler deploy --dry-run",
+    "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "@fontsource-variable/dm-sans": "^6.0.1",
     "@lucide/vue": "^1.96.0",
-    "express": "^5.1.0",
-    "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1",
     "vue": "^3.5.13"
   },
   "devDependencies": {
-    "@types/express": "^5.0.1",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@types/node": "^22.15.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "playwright": "^1.58.0",
     "tsx": "^4.19.3",
     "typescript": "~5.9.3",
     "vite": "^7.1.0",
-    "vue-tsc": "^3.0.0"
+    "vue-tsc": "^3.0.0",
+    "wrangler": "^4.177.0"
   }
 }

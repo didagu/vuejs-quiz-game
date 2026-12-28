@@ -24,13 +24,11 @@ export interface State {
 }
 export type Session = { code: string; token: string }
 export type Reply = { error?: string; session?: Session }
-type Ack = (reply: Reply) => void
-export interface ClientEvents {
-  create: (name: string, ack: Ack) => void
-  join: (data: {name: string; code: string}, ack: Ack) => void
-  resume: (data: Session, ack: Ack) => void
-  start: (ack: Ack) => void
-  answer: (data: {roundId: string; choice: number}, ack: Ack) => void
-  leave: (ack: Ack) => void
-}
-export interface ServerEvents { state: (state: State) => void }
+
+export type Handshake =
+  | { type: 'create' | 'join'; name: string }
+  | { type: 'resume'; token: string }
+export type Command = Handshake
+  | { type: 'start' | 'leave' }
+  | { type: 'answer'; roundId: string; choice: number }
+export type ServerMessage = ({ type: 'ack' } & Reply) | { type: 'state'; state: State }

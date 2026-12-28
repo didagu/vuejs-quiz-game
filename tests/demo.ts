@@ -17,12 +17,12 @@ function observeSocket(page: Page) {
   const states: State[] = []
   page.on('websocket', (socket) => {
     const address = new URL(socket.url())
-    if (!address.pathname.startsWith('/socket.io/')) return
+    if (!address.pathname.startsWith('/ws/')) return
     urls.push(address.toString())
     socket.on('framereceived', ({ payload }) => {
-      if (typeof payload !== 'string' || !payload.startsWith('42[')) return
-      const [event, state] = JSON.parse(payload.slice(2))
-      if (event === 'state') states.push(state as State)
+      if (typeof payload !== 'string') return
+      const message = JSON.parse(payload)
+      if (message.type === 'state') states.push(message.state as State)
     })
   })
   return { urls, states }
@@ -69,7 +69,7 @@ try {
     window.WebSocket = new Proxy(window.WebSocket, {
       construct(target, args): WebSocket {
         const socket: WebSocket = Reflect.construct(target, args)
-        if (new URL(socket.url).pathname.startsWith('/socket.io/')) sockets.add(socket)
+        if (new URL(socket.url).pathname.startsWith('/ws/')) sockets.add(socket)
         socket.addEventListener('close', () => sockets.delete(socket), { once: true })
         return socket
       },
@@ -181,10 +181,14 @@ try {
   }
   for (const { urls } of [hostSocket, guestSocket]) {
     assert.ok(urls.length > 0)
-    assert.ok(urls.every((address) => address.startsWith('ws') && new URL(address).searchParams.get('transport') === 'websocket'))
+    assert.ok(urls.every((address) => {
+      const endpoint = new URL(address)
+      return ['ws:', 'wss:'].includes(endpoint.protocol) && /^\/ws\/(new|[A-Z0-9]{6})$/.test(endpoint.pathname)
+    }))
   }
 
   const solo = await browser.newPage({ reducedMotion: 'reduce' })
+  const soloSocket = observeSocket(solo)
   await solo.goto(url)
   await solo.getByTestId('solo').focus()
   await solo.keyboard.press('Enter')
@@ -208,6 +212,7 @@ try {
   await question(solo)
   assert.equal((await solo.getByTestId('score').innerText()).trim(), '0')
 
+  assert.equal(soloSocket.urls.length, 0, 'Solo should never open a room socket')
   const timedSolo = await browser.newPage({ reducedMotion: 'reduce' })
   await timedSolo.goto(url)
   await timedSolo.getByTestId('settings').click()

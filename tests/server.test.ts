@@ -1,73 +1,92 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer } from 'node:http'
 import { test, type TestContext } from 'node:test'
-import { io, type Socket } from 'socket.io-client'
-import { attachGame } from '../server/game.ts'
-import type { ClientEvents, ServerEvents, State } from '../shared/protocol.ts'
+import { unstable_dev } from 'wrangler'
+import type { Command, ServerMessage as Message, Reply, State } from '../shared/protocol.ts'
 
-type Client = Socket<ServerEvents, ClientEvents>
-
-async function fixture(t: TestContext, options?: Parameters<typeof attachGame>[1]) {
-  const server = createServer()
-  const game = attachGame(server, options)
-  const clients: Client[] = []
-  t.after(async () => {
-    for (const client of clients) client.disconnect()
-    await game.close()
+async function fixture(t: TestContext, vars: Record<string, string> = {}) {
+  const worker = await unstable_dev('server/index.ts', {
+    local: true,
+    port: 0,
+    vars,
+    persist: false,
+    logLevel: 'error',
+    experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
   })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  assert(address && typeof address !== 'string')
+  const sockets: WebSocket[] = []
+  t.after(async () => {
+    for (const socket of sockets) socket.close()
+    await worker.stop()
+  })
 
-  return async () => {
-    const socket: Client = io(`http://127.0.0.1:${address.port}`, {
-      transports: ['websocket'], reconnection: false, forceNew: true, ackTimeout: 1_000,
-    })
-    clients.push(socket)
+  return async (room: string) => {
+    const socket = new WebSocket(`ws://${worker.address}:${worker.port}/ws/${room}`)
+    sockets.push(socket)
+    const closed = new Promise<CloseEvent>(resolve => socket.addEventListener('close', resolve, { once: true }))
+    const messages = new EventTarget()
     let current: State | undefined
-    socket.on('state', state => { current = state })
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve)
-      socket.once('connect_error', reject)
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data)) as Message
+      if (message.type === 'state') current = message.state
+      messages.dispatchEvent(new CustomEvent<Message>(message.type, { detail: message }))
     })
-    assert.equal(socket.io.engine.transport.name, 'websocket')
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener('open', () => resolve(), { once: true })
+      socket.addEventListener('error', () => reject(new Error(`WebSocket upgrade failed: ${socket.url}`)), { once: true })
+    })
 
-    async function stateWhen(predicate: (state: State) => boolean): Promise<State> {
-      if (current && predicate(current)) return current
+    function receive<T>(type: Message['type'], select: (message: Message) => T | undefined): Promise<T> {
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
-          socket.off('state', listener)
-          reject(new Error('Timed out waiting for matching state'))
-        }, 2_000)
-        function listener(state: State) {
-          if (!predicate(state)) return
+          messages.removeEventListener(type, listener)
+          reject(new Error(`Timed out waiting for matching ${type} on ${socket.url}`))
+        }, 5_000)
+        function listener(event: Event) {
+          const value = select((event as CustomEvent<Message>).detail)
+          if (value === undefined) return
           clearTimeout(timeout)
-          socket.off('state', listener)
-          resolve(state)
+          messages.removeEventListener(type, listener)
+          resolve(value)
         }
-        socket.on('state', listener)
+        messages.addEventListener(type, listener)
       })
     }
 
-    return { socket, stateWhen }
+    function send(command: Command): Promise<Reply> {
+      const ack = receive('ack', message => {
+        if (message.type !== 'ack') return
+        const { type, ...reply } = message
+        return reply
+      })
+      socket.send(JSON.stringify(command))
+      return ack
+    }
+
+    async function stateWhen(predicate: (state: State) => boolean): Promise<State> {
+      if (current && predicate(current)) return current
+      return receive('state', message => {
+        if (message.type === 'state' && predicate(message.state)) return message.state
+      })
+    }
+
+    return { socket, closed, send, stateWhen }
   }
 }
 
 test('WebSocket peers share deadlines and receive server scores after reveal', async t => {
-  const connect = await fixture(t, { questionMs: 500, revealMs: 50 })
-  const [host, guest] = await Promise.all([connect(), connect()])
-  const { session } = await host.socket.emitWithAck('create', 'Host')
+  const connect = await fixture(t, { QUESTION_MS: '3000', REVEAL_MS: '350' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
   assert.match(session.code, /^[A-Z2-9]{6}$/)
-  assert.match((await host.socket.emitWithAck('start')).error ?? '', /two online/)
-  const duplicate = await guest.socket.emitWithAck('join', { name: ' host ', code: session.code })
+  assert.match((await host.send({ type: 'start' })).error ?? '', /two online/)
+  const duplicatePeer = await connect(session.code)
+  const duplicate = await duplicatePeer.send({ type: 'join', name: ' host ' })
   assert.match(duplicate.error ?? '', /taken/)
-  const joined = await guest.socket.emitWithAck('join', { name: 'Guest', code: session.code.toLowerCase() })
+  const guest = await connect(session.code)
+  const joined = await guest.send({ type: 'join', name: 'Guest' })
   assert(joined.session)
-  assert.match((await guest.socket.emitWithAck('start')).error ?? '', /host/)
-  assert.deepEqual(await host.socket.emitWithAck('start'), {})
+  assert.match((await guest.send({ type: 'start' })).error ?? '', /host/)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
   let hostId = ''
   let guestId = ''
   let hostScore = 0
@@ -89,13 +108,13 @@ test('WebSocket peers share deadlines and receive server scores after reveal', a
     assert(first.question && !('correct' in first.question))
     assert(!('explanation' in first.question))
     assert.equal(first.players.find(player => player.id === hostId)?.score, hostScore)
-    assert.match((await host.socket.emitWithAck('answer', { roundId: previousRound, choice: 0 })).error ?? '', /closed/)
-    assert.match((await host.socket.emitWithAck('answer', { roundId: first.roundId, choice: -1 })).error ?? '', /answers/)
-    assert.deepEqual(await host.socket.emitWithAck('answer', { roundId: first.roundId, choice: 0 }), {})
-    assert.match((await host.socket.emitWithAck('answer', { roundId: first.roundId, choice: 1 })).error ?? '', /locked/)
+    assert.match((await host.send({ type: 'answer', roundId: previousRound, choice: 0 })).error ?? '', /closed/)
+    assert.match((await host.send({ type: 'answer', roundId: first.roundId, choice: -1 })).error ?? '', /answers/)
+    assert.deepEqual(await host.send({ type: 'answer', roundId: first.roundId, choice: 0 }), {})
+    assert.match((await host.send({ type: 'answer', roundId: first.roundId, choice: 1 })).error ?? '', /locked/)
     const locked = await guest.stateWhen(state => state.players.some(player => player.id === hostId && player.answered))
     assert.equal(locked.choice, null)
-    assert.deepEqual(await guest.socket.emitWithAck('answer', { roundId: first.roundId, choice: 1 }), {})
+    assert.deepEqual(await guest.send({ type: 'answer', roundId: first.roundId, choice: 1 }), {})
     const reveal = await host.stateWhen(state => state.phase === 'reveal' && state.round === round)
     assert(reveal.deadline < first.deadline)
     assert(reveal.explanation)
@@ -103,64 +122,67 @@ test('WebSocket peers share deadlines and receive server scores after reveal', a
     guestScore += reveal.correct === 1 ? 100 : 0
     assert.equal(reveal.players.find(player => player.id === hostId)?.score, hostScore)
     assert.equal(reveal.players.find(player => player.id === guestId)?.score, guestScore)
-    assert.match((await host.socket.emitWithAck('answer', { roundId: first.roundId, choice: 0 })).error ?? '', /closed/)
+    assert.match((await host.send({ type: 'answer', roundId: first.roundId, choice: 0 })).error ?? '', /closed/)
     previousRound = first.roundId
   }
   const finished = await host.stateWhen(state => state.phase === 'finished')
   assert.deepEqual(finished.players.map(player => player.score), [hostScore, guestScore].sort((a, b) => b - a))
-  assert.deepEqual(await host.socket.emitWithAck('start'), {})
+  assert.deepEqual(await host.send({ type: 'start' }), {})
   const restarted = await host.stateWhen(state => state.phase === 'question' && state.round === 1)
   assert(restarted.players.every(player => player.score === 0))
   assert.notEqual(restarted.roundId, previousRound)
 })
 
 test('room survives host disconnect, restores the locked choice and closes on its deadline', async t => {
-  const connect = await fixture(t, { questionMs: 400, revealMs: 100 })
-  const [host, guest] = await Promise.all([connect(), connect()])
-  const { session } = await host.socket.emitWithAck('create', 'Host')
+  const connect = await fixture(t, { QUESTION_MS: '2500', REVEAL_MS: '700' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
-  await guest.socket.emitWithAck('join', { name: 'Guest', code: session.code })
-  await host.socket.emitWithAck('start')
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
   const started = await host.stateWhen(state => state.phase === 'question')
-  await host.socket.emitWithAck('answer', { roundId: started.roundId, choice: 0 })
-  host.socket.disconnect()
+  assert.deepEqual(await host.send({ type: 'answer', roundId: started.roundId, choice: 0 }), {})
+  host.socket.close()
 
   const migrated = await guest.stateWhen(state => state.host === state.me)
   assert.equal(migrated.players.find(player => player.id === started.me)?.online, false)
-  const returning = await connect()
-  assert.match((await returning.socket.emitWithAck('resume', { code: session.code, token: 'invalid' })).error ?? '', /expired/)
-  assert.deepEqual((await returning.socket.emitWithAck('resume', session)).session, session)
+  const invalid = await connect(session.code)
+  assert.match((await invalid.send({ type: 'resume', token: 'invalid' })).error ?? '', /expired/)
+  const returning = await connect(session.code)
+  assert.deepEqual((await returning.send({ type: 'resume', token: session.token })).session, session)
   const resumed = await returning.stateWhen(state => state.phase === 'question')
   assert.equal(resumed.me, started.me)
   assert.equal(resumed.deadline, started.deadline)
   assert.equal(resumed.choice, 0)
   assert.equal(resumed.host, migrated.me)
-  assert.match((await returning.socket.emitWithAck('answer', { roundId: resumed.roundId, choice: 1 })).error ?? '', /locked/)
+  assert.match((await returning.send({ type: 'answer', roundId: resumed.roundId, choice: 1 })).error ?? '', /locked/)
 
   const timedOut = await guest.stateWhen(state => state.phase === 'reveal')
   assert(timedOut.now >= resumed.deadline)
   assert.equal(timedOut.players.find(player => player.id === migrated.me)?.score, 0)
-  assert.match((await guest.socket.emitWithAck('answer', { roundId: resumed.roundId, choice: 0 })).error ?? '', /closed/)
-  await returning.socket.emitWithAck('leave')
-  const outsider = await connect()
-  assert.match((await outsider.socket.emitWithAck('resume', session)).error ?? '', /expired/)
+  assert.match((await guest.send({ type: 'answer', roundId: resumed.roundId, choice: 0 })).error ?? '', /closed/)
+  assert.deepEqual(await returning.send({ type: 'leave' }), {})
+  const outsider = await connect(session.code)
+  assert.match((await outsider.send({ type: 'resume', token: session.token })).error ?? '', /expired/)
 })
 
 for (const departure of ['leave', 'disconnect'] as const) {
   test(`round reveals when the last unanswered player uses ${departure}`, async t => {
-    const connect = await fixture(t, { questionMs: 10_000 })
-    const [host, guest] = await Promise.all([connect(), connect()])
-    const { session } = await host.socket.emitWithAck('create', 'Host')
+    const connect = await fixture(t, { QUESTION_MS: '10000' })
+    const host = await connect('new')
+    const { session } = await host.send({ type: 'create', name: 'Host' })
     assert(session)
-    await guest.socket.emitWithAck('join', { name: 'Guest', code: session.code })
-    assert.deepEqual(await host.socket.emitWithAck('start'), {})
+    const guest = await connect(session.code)
+    assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+    assert.deepEqual(await host.send({ type: 'start' }), {})
     const question = await host.stateWhen(state => state.phase === 'question')
-    assert.deepEqual(await host.socket.emitWithAck('answer', { roundId: question.roundId, choice: 0 }), {})
+    assert.deepEqual(await host.send({ type: 'answer', roundId: question.roundId, choice: 0 }), {})
 
     if (departure === 'leave') {
-      assert.deepEqual(await guest.socket.emitWithAck('leave'), {})
+      assert.deepEqual(await guest.send({ type: 'leave' }), {})
     } else {
-      guest.socket.disconnect()
+      guest.socket.close()
     }
 
     const revealed = await host.stateWhen(state => state.phase === 'reveal')
@@ -171,12 +193,52 @@ for (const departure of ['leave', 'disconnect'] as const) {
 }
 
 test('empty rooms expire after the reconnect grace period', async t => {
-  const connect = await fixture(t, { emptyRoomMs: 20 })
-  const host = await connect()
-  const { session } = await host.socket.emitWithAck('create', 'Host')
+  const connect = await fixture(t, { EMPTY_ROOM_MS: '100' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
-  host.socket.disconnect()
-  await new Promise(resolve => setTimeout(resolve, 75))
-  const returning = await connect()
-  assert.match((await returning.socket.emitWithAck('resume', session)).error ?? '', /expired/)
+  host.socket.close()
+  await host.closed
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const returning = await connect(session.code)
+  assert.match((await returning.send({ type: 'resume', token: session.token })).error ?? '', /expired/)
+})
+
+test('resuming a live session replaces its socket without marking the player offline', async t => {
+  const connect = await fixture(t)
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const original = await host.stateWhen(state => state.phase === 'lobby')
+
+  const replacement = await connect(session.code)
+  assert.deepEqual((await replacement.send({ type: 'resume', token: session.token })).session, session)
+  const resumed = await replacement.stateWhen(state => state.phase === 'lobby')
+  assert.equal(resumed.me, original.me)
+  assert.equal(resumed.host, original.host)
+  assert.equal(resumed.players.find(player => player.id === original.me)?.online, true)
+  assert.equal((await host.closed).code, 4001)
+})
+
+test('separate room codes isolate simultaneous games and their player lists', async t => {
+  const connect = await fixture(t)
+  const [first, second] = await Promise.all([connect('new'), connect('new')])
+  const [{ session: a }, { session: b }] = await Promise.all([
+    first.send({ type: 'create', name: 'Host' }),
+    second.send({ type: 'create', name: 'Host' }),
+  ])
+  assert(a && b)
+  assert.notEqual(a.code, b.code)
+  const wrongRoom = await connect(b.code)
+  assert.match((await wrongRoom.send({ type: 'resume', token: a.token })).error ?? '', /expired/)
+  const guest = await connect(a.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  assert.deepEqual(await first.send({ type: 'start' }), {})
+  const playing = await guest.stateWhen(state => state.phase === 'question')
+  assert.equal(playing.code, a.code)
+  assert.equal(playing.players.length, 2)
+  assert.match((await second.send({ type: 'start' })).error ?? '', /two online/)
+  const waiting = await second.stateWhen(state => state.phase === 'lobby')
+  assert.equal(waiting.code, b.code)
+  assert.equal(waiting.players.length, 1)
 })
