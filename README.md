@@ -1,52 +1,49 @@
 # QuizBolt
 
-A Vue 3 and TypeScript trivia game with 24 original solo questions and a separate bank of 12 live questions. Vite and Socket.IO share one Node server on loopback.
+Play a five-round live quiz with 2–12 people or take ten solo questions at your own pace. Vue 3 and TypeScript run in the browser. Cloudflare Workers serves the Vite build and routes native WebSocket connections to one SQLite-backed Durable Object per room.
 
 ## Run locally
 
-Use Node 22.12+ and npm.
+Use Node 22.19+ and npm. Local play uses Wrangler's local Workers runtime and needs no Cloudflare account.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room in one, join with its six-character code and another name in the other, then press **Start game**. Refresh a tab after locking an answer to demonstrate recovery. For a local production run, stop the dev server and run `npm run build && npm start`. Set `PORT` to change the port.
+Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its six-character code and a different name, then start. Refresh a tab after answering to try seat recovery. Rebuild after editing the Vue client. For an alternate port, run `npm run build` and then `npx wrangler dev --local --port 5198`.
 
-- **Live** supports 2–12 players. Each of five questions lasts up to 15 seconds. Everyone sees a four-second reveal, with 100 points per correct answer. Ties share the win. The host can start a rematch.
-- **Solo** has ten questions. Turn on the optional 15-second timer in **Settings** before starting. A timeout gives zero points and reveals the answer. Continue at your own pace with Next.
-- The purple progress bar counts down the four seconds until the next question or final results. The solo timer preference is saved in this browser.
-- **Playing alone** appears when everyone else goes offline during a match. You can keep playing. The notice clears when someone reconnects.
+- **Live** gives everyone 15 seconds. A correct answer earns 100 points regardless of speed. After everyone online answers or time runs out, a purple bar counts down four seconds to the next question or results. Ties share the win.
+- **Solo** has 24 original questions to draw from. Enable the optional 15-second timer in Settings. After an answer or timeout, read the explanation and continue with Next. Solo opens no room socket.
+- **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
 
 ## Verification
 
 ```sh
 npm test
-npm run build
-# With the app running in a second terminal
+npm run deploy:check
+# With the local game running in another terminal
 DEMO_CHROME_CHANNEL=chrome npm run demo
 ```
 
-For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for a different address. The demo reads actual Socket.IO WebSocket frames in separate desktop and mobile browser contexts, drops the guest connection, reconnects, reloads, checks both leaderboards and plays a solo quiz. It saves the current screenshots locally in the ignored `evidence/` directory.
+The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 
 ## Free family playtest
 
-**Temporary link from a Mac.** Install [cloudflared](https://developers.cloudflare.com/tunnel/downloads/) once with `brew install cloudflared`. Run `npm run build && npm start`. In a second terminal, point a [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) at the production server.
+1. Verify **Free** is the current plan under Cloudflare → Workers plans. Check account usage because other projects share the limits.
+2. Run `npx wrangler login` if needed and `npx wrangler whoami` to confirm the account. Check that the Worker name `quizbolt` is available or belongs to this project.
+3. Run the verification steps above. To publish, run `npm run deploy`. The [Wrangler configuration](wrangler.jsonc) serves the Vue assets and creates a SQLite-backed room namespace. No separate Node host or database is needed.
+4. Share the printed HTTPS address and lobby code privately. The website itself is public. Anyone with the address can create a room. Use nicknames. Check a phone on mobile data can join a desktop game over `wss` before the session.
 
-```sh
-cloudflared tunnel --url http://127.0.0.1:5173
-```
+### Free quota estimate
 
-Keep both processes and the Mac awake. Anyone with the generated HTTPS link can access the site. Share the link and room code privately. For email verification, add `--allowed-mail player@example.com` for each player with cloudflared 2026.9.2 or later. Stop the tunnel with Ctrl+C. Never point a public tunnel at the Vite dev server.
+A five-round game with four players, each answering once per question, opens four WebSockets. Without reconnects it sends four seat requests, one start and twenty answers. At most ten game alarms fire during normal play, plus cleanup. The countdown runs in the browser. Static assets are free. The service writes one room snapshot per accepted change and also updates its alarm.
 
-**Without a running Mac.** Create a [Render Web Service](https://render.com/docs/web-services) from the branch containing this version. Select Free, Frankfurt and one Node instance. Build with `npm ci --include=dev && npm run build`, start with `npm start`, and set `HOST=0.0.0.0`. Render supplies `PORT`. Share the provided HTTPS link. The client connects to [WebSockets](https://render.com/docs/websocket) on the same origin. A [Cloudflare hostname](https://render.com/docs/configure-cloudflare-dns) is optional.
-
-[Free instances](https://render.com/docs/free) sleep after 15 minutes of inactivity. Open the URL before inviting people. Restarts and deployments clear live rooms. Stay within free quotas and avoid adding payment details if you require zero spend.
+[Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) includes 100,000 dynamic requests daily and 10 ms of CPU per invocation. [Durable Objects Free](https://developers.cloudflare.com/durable-objects/platform/pricing/) includes 100,000 requests, 13,000 GB-seconds, 5 million SQLite rows read and 100,000 rows written daily. Incoming WebSocket messages count at 20:1 for request billing. A continuously active 95-second match at 128 MB would use about 12 GB-seconds before lobby time. Hibernation can reduce that. These are estimates, not measured billing. Exceeding a free quota can interrupt games until reset.
 
 ## Interview notes
 
-- **Authority.** In [server/game.ts](server/game.ts), only the host can start. A client submits a round ID and option index. The server checks membership, phase, ID, deadline, bounds and the first-answer lock. Scores change together at reveal. Each player receives a private snapshot with their own choice. The live answer key stays out of the built client.
-- **Timing.** A server timer advances the room even when nobody answers. The answer handler checks the same monotonic deadline in case the timer callback runs late. [The client](src/room.ts) estimates time left from the snapshot and its local monotonic clock. Network delay can make the display slightly optimistic.
-- **Recovery.** A random token in per-tab session storage restores the seat, choice and score. Disconnecting transfers host control to an online player. Leaving explicitly removes the seat. Rooms expire after five minutes with everyone offline.
-- **Solo fixes.** The old component compared against an undefined index. [Solo](src/solo.ts) checks the shuffled correct index once, allows Next only after reveal and finishes on the tenth question without indexing past the deck.
-- **Trade-offs.** Rooms and timers live in one process. Restarting it clears sessions. For multiple servers, assign a single owner per room, persist deadlines and accepted answers, and route updates between instances. WebSocket-only transport requires an upgrade-capable proxy.
+- **Room ownership.** [The Worker](server/index.ts) generates a random code for a new room. Every connection for that code routes to the same [QuizRoom](server/game.ts). Separate rooms can run independently. The client sends an option and round ID. The room validates membership, phase, first-answer lock, deadline and bounds. Only the reveal includes the correct answer. The 12 live questions stay outside the browser bundle.
+- **Timing.** A single persisted alarm tracks the next deadline or cleanup. Each command also checks the deadline, so a late alarm cannot extend the answer window. The client estimates server time from each snapshot using its monotonic clock. Network delay can make the display slightly optimistic.
+- **Recovery and cost.** The room saves its snapshot in SQLite-backed storage. The hibernation API keeps sockets attached while the object sleeps. On reconnect the room verifies a random token, replaces the old connection and sends the player's private snapshot. This supports recovery without replaying missed frames. Full snapshots are practical for twelve seats.
+- **Solo fixes.** [Solo](src/solo.ts) scores the shuffled correct index once, allows Next only after reveal and finishes on question ten without indexing beyond the deck.
