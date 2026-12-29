@@ -39,7 +39,8 @@ defineEmits<{ back: [] }>()
     <template v-else>
       <p>Have feedback or spotted a wrong answer? Include the question, the correction and a source we can check.</p>
       <p><strong>GitHub issues are public.</strong> Leave out personal details, player names and room codes. You’ll need a GitHub account to post.</p>
-      <a href="https://github.com/didagu/quizbolt/issues/new" target="_blank" rel="noopener noreferrer">Open a public GitHub issue ↗</a>
+      <p><a href="https://github.com/didagu/quizbolt/issues/new" target="_blank" rel="noopener noreferrer">Open a public GitHub issue ↗</a></p>
+      <p><a href="https://github.com/didagu/quizbolt/security/advisories/new" target="_blank" rel="noopener noreferrer">Report a security issue privately on GitHub ↗</a></p>
     </template>
   </main>
 </template>

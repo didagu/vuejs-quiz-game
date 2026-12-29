@@ -173,7 +173,10 @@ try {
     assert(actions.every(bottom => bottom <= height), JSON.stringify({ width, height, actions }))
     await button(page, 'Contact').click()
     await page.getByText('GitHub issues are public.').waitFor()
-    assert.equal(await page.getByRole('link').getAttribute('href'), 'https://github.com/didagu/quizbolt/issues/new')
+    assert.equal(await page.getByRole('link', { name: /Open a public GitHub issue/ }).getAttribute('href'),
+      'https://github.com/didagu/quizbolt/issues/new')
+    assert.equal(await page.getByRole('link', { name: /Report a security issue privately on GitHub/ }).getAttribute('href'),
+      'https://github.com/didagu/quizbolt/security/advisories/new')
     await page.goBack()
     await button(page, 'How to play').click()
     await page.getByRole('dialog').getByText('Credits').click()
