@@ -2,7 +2,7 @@
 
 [Play QuizBolt online](https://quizbolt.didagou.workers.dev)
 
-Play a five-round live quiz with 2–12 people or take ten solo questions at your own pace. Vue 3 and TypeScript run in the browser. Cloudflare Workers serves the Vite build and routes native WebSocket connections to one SQLite-backed Durable Object per room.
+Play a live quiz with 2–12 people, start a ten-question solo game or customize your own quiz. Vue 3 and TypeScript run in the browser. Cloudflare Workers serves the Vite build and routes native WebSocket connections to one SQLite-backed Durable Object per room.
 
 ## Run locally
 
@@ -15,9 +15,29 @@ npm run dev
 
 Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its six-character code and a different name, then start. Refresh a tab after answering to try seat recovery. Rebuild after editing the Vue client. For an alternate port, run `npm run build` and then `npx wrangler dev --local --port 5198`.
 
-- **Live** gives everyone 15 seconds. A correct answer earns 100 points regardless of speed. After everyone online answers or time runs out, a purple bar counts down four seconds to the next question or results. Ties share the win.
-- **Solo** has 24 original questions to draw from. Enable the optional 15-second timer in Settings. After an answer or timeout, read the explanation and continue with Next. Solo opens no room socket.
+- **Live** defaults to five rounds of 15 seconds each. A correct answer earns 100 points regardless of speed. After everyone online answers or time runs out, a purple bar counts down four seconds to the next question or results. Ties share the win.
+- **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
 - **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
+
+## Custom quizzes
+
+Choose **Custom solo** from the home screen or **Customize quiz** as the host in a lobby or after a game. Choose 5, 10, 15 or 20 questions and 10, 15, 30 or 60 seconds per question. Solo also supports untimed play. The last submitted solo settings stay in this browser. Quick Play keeps its own timer preference.
+
+Pick any combination of difficulties, categories and up to three topics. Each question must match at least one selection in every active group. For example, Science with Easy and Medium and the Physics topic gives easy or medium science questions tagged Physics. Reset clears all filters.
+
+The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
+
+## Questions and licensing
+
+QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license on each imported card. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to use only the original decks.
+
+The searchable topic list uses English names and slugs from [The Trivia API tag registry](https://the-trivia-api.com/v2/tag-registry) under the same license. The local snapshot in `shared/topics.json` omits the ten separate category tags. New provider topics require a snapshot update.
+
+Two instances of the same SQLite Durable Object class cache batches of up to 50 validated cards. Default quizzes have a separate queue. The filtered cache retains the last 16 refreshed combinations, ignoring selection order, game length and timer. Each batch refreshes on demand at most once a minute. Filtered games share a limit of six refresh attempts per rolling minute. A last good batch can cover provider failures for up to 24 hours, subject to eviction. No player data goes to the provider. No API keys or background jobs are required.
+
+A normalized prompt always maps to the same mode. This splits the catalog roughly in half and keeps live keys out of `GET /api/solo`. The room stores the shuffled match before play and reveals each answer after the round closes. A host settings submission prepares a deck once. Starting a prepared match, answering and reconnecting require no additional provider requests. A solo start uses one dynamic Worker request. Each refresh writes a batch and filtered refreshes also update a cache index and may evict one entry. These operations count toward the existing free quotas.
+
+Each room and solo page remembers the last 50 selected prompts. In unfiltered games, unseen local cards fill gaps before any repeats. There are 24 original solo and 12 original live cards. Reloading a solo page or creating a new room starts fresh history. During a provider outage, unfiltered games can still use the original decks. Longer live games may offer a shorter match.
 
 ## Verification
 

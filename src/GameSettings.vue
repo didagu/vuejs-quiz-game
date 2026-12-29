@@ -13,10 +13,10 @@ const dialog = ref<HTMLDialogElement>()
   <dialog ref="dialog" aria-labelledby="settings-title">
     <h2 id="settings-title">Game settings</h2>
     <label class="setting">
-      <Timer/> Solo timer
+      <Timer/> Quick Play timer
       <input type="checkbox" v-model="timed" data-testid="solo-timer">
     </label>
-    <p>Turn on a 15-second limit per question. Take as long as you like to read each answer.</p>
+    <p>Set a 15-second limit for each Quick Play question. Take as long as you like to read each answer.</p>
     <button class="mint wide" data-testid="done" @click="dialog?.close()"><Check/> Done</button>
   </dialog>
 </template>

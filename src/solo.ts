@@ -1,14 +1,92 @@
+import { ref, shallowRef } from 'vue'
+import { mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
 import { deck } from '../shared/questions.ts'
 
-const SOLO_DURATION = 15_000
+import { defaultSettings, isFiltered, type QuizSettings } from '../shared/settings.ts'
+
+function isTriviaCard(value: unknown): value is Card {
+  if (!value || typeof value !== 'object') return false
+  const card = value as Partial<Card>
+  const hasText = (text: unknown) => typeof text === 'string' && text.trim().length > 0
+  return card.source === 'trivia' && hasText(card.category) && hasText(card.prompt) &&
+    hasText(card.explanation) && Array.isArray(card.options) && card.options.length === 4 &&
+    card.options.every(hasText) && new Set(card.options).size === 4 &&
+    typeof card.correct === 'number' && Number.isInteger(card.correct) && card.correct >= 0 && card.correct < 4
+}
+
+async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<Card[]> {
+  try {
+    const query = isFiltered(settings) ? '?' + new URLSearchParams({ settings: JSON.stringify(settings) }) : ''
+    const response = await fetch('/api/solo' + query, { signal })
+    if (!response.ok) return []
+    const data: unknown = await response.json()
+    return Array.isArray(data) ? data.slice(0, 25).filter(isTriviaCard) : []
+  } catch {
+    return []
+  }
+}
+
+export function useSolo() {
+  const solo = ref<Solo>()
+  const pending = shallowRef<AbortController>()
+  const recent: string[] = []
+
+  const notice = ref('')
+  const offer = shallowRef<{ cards: Card[]; settings: QuizSettings; history: string[] }>()
+
+  function clearOffer() {
+    notice.value = ''
+    offer.value = undefined
+  }
+
+  function acceptSolo() {
+    if (!offer.value) return
+    const { cards, settings, history } = offer.value
+    recent.splice(0, recent.length, ...history)
+    solo.value = new Solo(settings.seconds, undefined, cards)
+    clearOffer()
+  }
+
+  async function startSolo(timed: boolean, settings = { ...defaultSettings(false), seconds: timed ? 15 : 0 }) {
+    if (pending.value) return
+    clearOffer()
+    const request = new AbortController()
+    pending.value = request
+    const timeout = setTimeout(() => request.abort(), 3000)
+    const remote = await fetchCards(request.signal, settings)
+    clearTimeout(timeout)
+    // Leaving the screen cancels the game. A timeout still starts a local quiz.
+    if (pending.value !== request) return
+    pending.value = undefined
+    const history = [...recent]
+    const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(24), settings.count, history)
+    if (!cards.length) {
+      notice.value = 'No matching questions are available right now. Try broader filters or Quick Play.'
+      return
+    }
+    offer.value = { cards, settings, history }
+    if (cards.length < settings.count) {
+      notice.value = `Only ${cards.length} of ${settings.count} questions are ready. Play a shorter quiz or change your filters.`
+      return
+    }
+    acceptSolo()
+  }
+
+  function cancelSolo() {
+    clearOffer()
+    pending.value?.abort()
+    pending.value = undefined
+    solo.value = undefined
+  }
+
+  return { solo, pending, startSolo, cancelSolo, offer, notice, acceptSolo, clearOffer }
+}
 
 export class Solo {
   readonly state: State
-  private readonly cards: Card[]
 
-  constructor(timed = false, private readonly clock = () => performance.now()) {
-    this.cards = deck(10)
+  constructor(timed: boolean | number = false, private readonly clock = () => performance.now(), private readonly cards = deck(10)) {
     this.state = {
       code: '',
       host: 'solo',
@@ -21,7 +99,7 @@ export class Solo {
       choice: null,
       deadline: 0,
       now: 0,
-      duration: timed ? SOLO_DURATION : 0,
+      duration: typeof timed === 'number' ? timed * 1000 : timed ? 15_000 : 0,
     }
     this.showQuestion()
   }
@@ -64,9 +142,9 @@ export class Solo {
   }
 
   private showQuestion(): void {
-    const { category, prompt, options } = this.cards[this.state.round - 1]
+    const { category, prompt, options, source } = this.cards[this.state.round - 1]
     this.state.roundId = `solo-${this.state.round}`
-    this.state.question = { category, prompt, options }
+    this.state.question = { category, prompt, options, source }
     this.state.now = this.clock()
     this.state.deadline = this.state.duration ? this.state.now + this.state.duration : 0
     this.state.choice = null

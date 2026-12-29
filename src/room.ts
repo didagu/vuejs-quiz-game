@@ -1,3 +1,4 @@
+import type { QuizSettings } from '../shared/settings.ts'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import type { Command, Handshake, ServerMessage, Session, State } from '../shared/protocol.ts'
 
@@ -11,12 +12,13 @@ export function useRoom() {
   try {
     session.value = JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined
   } catch {
-    sessionStorage.removeItem(key)
+    saveSession()
   }
   const offline = computed(() => !!session.value && !online.value)
   const clock = ref(0)
   let offset = 0
   let socket: WebSocket | undefined
+  let onConfigured: (() => void) | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let retryDelay = 250
 
@@ -25,10 +27,18 @@ export function useRoom() {
   }, 100)
   const remaining = computed(() => Math.max(0, (room.value?.deadline ?? 0) - clock.value))
 
+  function saveSession(seat?: Session) {
+    try {
+      if (seat) sessionStorage.setItem(key, JSON.stringify(seat))
+      else sessionStorage.removeItem(key)
+    } catch { /* The active tab can still reconnect using its in-memory seat. */ }
+  }
+
   function disconnect() {
     clearTimeout(retry)
     const previous = socket
     socket = undefined
+    onConfigured = undefined
     previous?.close()
     online.value = busy.value = false
   }
@@ -36,7 +46,7 @@ export function useRoom() {
   function reset() {
     disconnect()
     room.value = session.value = undefined
-    sessionStorage.removeItem(key)
+    saveSession()
     retryDelay = 250
   }
 
@@ -69,10 +79,14 @@ export function useRoom() {
           }
           if (message.session) {
             session.value = message.session
-            sessionStorage.setItem(key, JSON.stringify(message.session))
+            saveSession(message.session)
           }
           online.value = true
           retryDelay = 250
+        } else {
+          const configured = onConfigured
+          onConfigured = undefined
+          if (!message.error) configured?.()
         }
       } else if (message.type === 'state') {
         const { state } = message
@@ -85,6 +99,7 @@ export function useRoom() {
     connection.addEventListener('close', ({ code }) => {
       if (socket !== connection) return
       socket = undefined
+      onConfigured = undefined
       online.value = busy.value = false
       if (code === 4001) {
         reset()
@@ -114,9 +129,13 @@ export function useRoom() {
   }
 
   function send(command: Command) {
-    if (!online.value || busy.value || socket?.readyState !== WebSocket.OPEN) return
+    if (!online.value || busy.value || socket?.readyState !== WebSocket.OPEN) return false
     busy.value = true
     socket.send(JSON.stringify(command))
+    return true
+  }
+  function configure(settings: QuizSettings, onSaved: () => void) {
+    if (send({ type: 'configure', settings })) onConfigured = onSaved
   }
   function start() {
     send({ type: 'start' })
@@ -140,5 +159,5 @@ export function useRoom() {
     clearInterval(ticker)
     disconnect()
   })
-  return { room, error, offline, busy, remaining, enter, start, answer, leave }
+  return { room, error, offline, busy, remaining, enter, configure, start, answer, leave }
 }
