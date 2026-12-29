@@ -146,6 +146,12 @@ try {
     assert.equal(hostCard.prompt, guestCard.prompt)
     assert.equal(hostCard.prompt, hostState.question?.prompt)
     if (round === 2) {
+      const scores = guest.getByRole('button', { name: 'Scores', exact: true })
+      await scores.click()
+      const standings = guest.getByRole('dialog', { name: 'Leaderboard' })
+      await standings.getByText(hostName, { exact: false }).first().waitFor()
+      await standings.getByRole('button', { name: 'Back to quiz' }).click()
+      await standings.waitFor({ state: 'hidden' })
       await Promise.all([
         host.screenshot({ path: `${output}/match.png`, fullPage: true }),
         guest.screenshot({ path: `${output}/mobile.png`, fullPage: true }),
