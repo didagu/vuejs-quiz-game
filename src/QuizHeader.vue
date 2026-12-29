@@ -4,7 +4,7 @@ import { CircleHelp, LogOut, X } from '@lucide/vue'
 import GameSettings from './GameSettings.vue'
 
 defineProps<{ playing: boolean; solo: boolean }>()
-const emit = defineEmits<{ leave: [] }>()
+const emit = defineEmits<{ leave: []; credits: [] }>()
 const timed = defineModel<boolean>('timed', { required: true })
 const help = ref<HTMLDialogElement>()
 </script>
@@ -24,5 +24,6 @@ const help = ref<HTMLDialogElement>()
     <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>
     <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Correct answers earn 100 points. A tie means a shared win.</p>
     <p><b>Solo</b> · Quick Play gives you ten questions with an optional 15-second timer. Customize a quiz to choose the length, timer and topics. Select an answer to see the correct one, then move on when ready.</p>
+    <button class="small" @click="help?.close(); emit('credits')">Credits</button>
   </dialog>
 </template>

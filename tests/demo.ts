@@ -49,7 +49,7 @@ async function question(page: Page, expected?: string) {
   const options = await page.getByTestId('answer').locator('span').allTextContents()
   const correct = card ? options.indexOf(card.options[card.correct]) : undefined
   if (card) assert.notEqual(correct, -1)
-  else await page.locator('.credit').waitFor()
+  else assert.equal(new Set(options).size, 4)
   return { prompt: text, correct }
 }
 

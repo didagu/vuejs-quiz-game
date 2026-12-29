@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onScopeDispose } from 'vue'
 import { ArrowRight, ArrowLeft, DoorOpen, Plus, SlidersHorizontal, Trophy, UserRound, Users, Zap } from '@lucide/vue'
+import SiteInfo, { type Section } from './SiteInfo.vue'
+import SiteLinks from './SiteLinks.vue'
 import QuizHeader from './QuizHeader.vue'
 import QuizRound from './QuizRound.vue'
 import RoomInvite from './RoomInvite.vue'
@@ -107,9 +109,18 @@ watch(room, state => {
   }
 })
 
+const info = ref<Section>()
+function showInfo(section: Section) {
+  if (!game.value) cancelSolo()
+  info.value = section
+}
+
 const exit = ref<HTMLDialogElement>()
 const playing = computed(() => inRound.value || game.value?.phase === 'countdown')
-watch(playing, active => { if (!active) exit.value?.close() })
+watch(playing, active => {
+  if (active) info.value = undefined
+  else exit.value?.close()
+})
 
 function requestExit() {
   if (playing.value) exit.value?.showModal()
@@ -118,6 +129,7 @@ function requestExit() {
 
 function home() {
   exit.value?.close()
+  info.value = undefined
   setup.value = custom.value = undefined
   cancelSolo()
   mode.value = undefined
@@ -126,7 +138,7 @@ function home() {
 
 // Keep one history entry above Home. A form or setup becomes the game
 // when submitted. Back never replays a request or restores a discarded seat.
-const page = computed(() => game.value || offline.value ? 'game' : setup.value ? 'setup' : mode.value)
+const page = computed(() => game.value || offline.value ? 'game' : info.value ?? (setup.value ? 'setup' : mode.value))
 function markPage() {
   history.pushState({ quizbolt: page.value }, '')
 }
@@ -143,7 +155,13 @@ function navigate(event: PopStateEvent) {
     const destination = event.state?.quizbolt
     if (destination === 'create' || destination === 'join') mode.value = destination
     else if (destination === 'setup') openSetup()
+    else if (destination === 'About' || destination === 'Credits' || destination === 'Contact') showInfo(destination)
     else if (destination === 'game') history.back()
+    return
+  }
+  if (info.value) {
+    if (game.value || mode.value) markPage()
+    info.value = undefined
     return
   }
   const dialog = document.querySelector<HTMLDialogElement>('dialog[open]:not(.setup)')
@@ -156,7 +174,7 @@ function navigate(event: PopStateEvent) {
 window.addEventListener('popstate', navigate)
 onScopeDispose(() => window.removeEventListener('popstate', navigate))
 
-watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.phase], async (_, [wasEditing]) => {
+watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.value?.phase], async (_, [wasEditing]) => {
   await nextTick()
   if (setup.value) return
   if (wasEditing && !inRound.value) {
@@ -176,7 +194,8 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
 </script>
 
 <template>
-  <QuizHeader v-if="!setup || !mobile" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="requestExit"/>
+  <QuizHeader v-if="!info && (!setup || !mobile)" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="requestExit" @credits="showInfo('Credits')"/>
+  <SiteInfo v-if="info" :section="info" @back="info=undefined"/>
   <dialog ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
     <h2 id="exit-title">Leave this {{ solo ? 'quiz' : 'room' }}?</h2>
     <p id="exit-description">{{ solo ? 'Your progress in this quiz will be lost.' : 'You’ll lose your seat. The room clock keeps running for everyone.' }}</p>
@@ -191,19 +210,22 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
     :notice="room ? error : notice" :available="offer?.cards.length"
     @cancel="closeSetup" @submit="applySettings" @accept="acceptSolo(); setup=undefined"
     @changed="clearOffer(); error=''"/>
-  <main v-if="!game && !offline && (!setup || !mobile)" class="home">
+  <main v-if="!info && !game && !offline && (!setup || !mobile)" class="home">
     <div class="hero">
       <Mascot/>
       <div class="headline">Think fast.<br><span>Play together.</span></div>
       <p>Quick-fire trivia for friends and solo players.</p>
     </div>
-    <section v-if="!mode" class="panel menu">
-      <h1 tabindex="-1">Pick a mode</h1>
-      <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Global, Naija or Geography · 2–12 players</small></span><ArrowRight/></button>
-      <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
-      <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
-      <button class="action setup-trigger" data-testid="custom-solo" :aria-haspopup="mobile ? undefined : 'dialog'" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
-    </section>
+    <div v-if="!mode">
+      <section class="panel menu">
+        <h1 tabindex="-1">Pick a mode</h1>
+        <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Global, Naija or Geography · 2–12 players</small></span><ArrowRight/></button>
+        <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
+        <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
+        <button class="action setup-trigger" data-testid="custom-solo" :aria-haspopup="mobile ? undefined : 'dialog'" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
+      </section>
+      <SiteLinks @open="showInfo"/>
+    </div>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
       <h1 tabindex="-1">{{ mode === 'create' ? 'Create a room' : 'Join a room' }}</h1>
@@ -214,7 +236,7 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
     </form>
   </main>
 
-  <main v-else-if="game && (!setup || !mobile)" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
+  <main v-else-if="!info && game && (!setup || !mobile)" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
     <div v-if="game.phase !== 'lobby'" class="strip">
       <span><Users v-if="room"/><UserRound v-else/>{{ room ? 'Room ' + room.code : 'Solo quiz' }}</span>
       <button v-if="room && mobile && inRound" class="bare scores" aria-haspopup="dialog" @click="scores?.showModal()">
@@ -224,7 +246,7 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
     </div>
     <div v-if="alone" class="alone" role="status" data-testid="alone">
       <UserRound/>
-      <span v-if="game.phase==='question' || reveal">You’re playing alone right now. You can keep going.</span>
+      <span v-if="playing">You’re playing alone right now. You can keep going.</span>
       <span v-else>You’re the only player connected. You need one more to start.</span>
     </div>
     <section class="panel">
@@ -265,5 +287,6 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
         <a v-if="item.reference?.startsWith('https://')" :href="item.reference" target="_blank" rel="noopener noreferrer">View question source</a>
       </article>
     </details>
+    <SiteLinks v-if="game.phase==='finished'" @open="showInfo"/>
   </main>
 </template>

@@ -230,3 +230,6 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
   .play[data-phase=lobby] section > p { margin: 8px 0 0; font-size: .88rem }
   #lobby-start { position: sticky; bottom: max(12px, env(safe-area-inset-bottom)) }
 }
+
+.home nav { margin-top: 14px }
+

@@ -236,8 +236,6 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
                   @click="limit += 12">Show more</button>
                 <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
               </div>
-              <small class="credit">Topics from <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
-                · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></small>
             </section>
           </SetupSheet>
         </fieldset>
