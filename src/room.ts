@@ -1,3 +1,4 @@
+import type { QuizSettings } from '../shared/settings.ts'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import type { Command, Handshake, ServerMessage, Session, State } from '../shared/protocol.ts'
 
@@ -118,6 +119,9 @@ export function useRoom() {
     busy.value = true
     socket.send(JSON.stringify(command))
   }
+  function configure(settings: QuizSettings) {
+    send({ type: 'configure', settings })
+  }
   function start() {
     send({ type: 'start' })
   }
@@ -140,5 +144,5 @@ export function useRoom() {
     clearInterval(ticker)
     disconnect()
   })
-  return { room, error, offline, busy, remaining, enter, start, answer, leave }
+  return { room, error, offline, busy, remaining, enter, configure, start, answer, leave }
 }

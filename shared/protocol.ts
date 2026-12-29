@@ -1,3 +1,5 @@
+import type { QuizSettings } from './settings.ts'
+
 export interface Question {
   source?: "trivia"
   category: string
@@ -7,6 +9,8 @@ export interface Question {
 export interface Card extends Question { correct: number; explanation: string }
 export interface Player { id: string; name: string; score: number; online: boolean; answered: boolean }
 export interface State {
+  settings?: QuizSettings
+  available?: number
   code: string
   host: string
   me: string
@@ -30,6 +34,7 @@ export type Handshake =
   | { type: 'create' | 'join'; name: string }
   | { type: 'resume'; token: string }
 export type Command = Handshake
+  | { type: 'configure'; settings: QuizSettings }
   | { type: 'start' | 'leave' }
   | { type: 'answer'; roundId: string; choice: number }
 export type ServerMessage = ({ type: 'ack' } & Reply) | { type: 'state'; state: State }
