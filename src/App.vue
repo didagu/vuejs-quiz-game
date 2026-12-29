@@ -110,10 +110,15 @@ watch(room, state => {
 })
 
 const info = ref<Section>()
+const launching = computed(() => !!pending.value || (!!mode.value && busy.value))
 function showInfo(section: Section) {
+  if (launching.value || playing.value || offline.value) return
   if (!game.value) cancelSolo()
   info.value = section
 }
+watch(() => !!game.value, active => {
+  if (active) info.value = undefined
+})
 
 const exit = ref<HTMLDialogElement>()
 const playing = computed(() => inRound.value || game.value?.phase === 'countdown')
@@ -195,7 +200,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
 </script>
 
 <template>
-  <QuizHeader v-if="!info && (!setup || !mobile)" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="requestExit" @credits="showInfo('Credits')"/>
+  <QuizHeader v-if="!info && (!setup || !mobile)" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" :disabled="launching" @leave="requestExit" @credits="showInfo('Credits')"/>
   <SiteInfo v-if="info" :section="info" @back="info=undefined"/>
   <dialog ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
     <h2 id="exit-title">Leave this {{ solo ? 'quiz' : 'room' }}?</h2>
@@ -225,13 +230,13 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
         <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
         <button class="action setup-trigger" data-testid="custom-solo" :aria-haspopup="mobile ? undefined : 'dialog'" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
       </section>
-      <SiteLinks @open="showInfo"/>
+      <SiteLinks :disabled="launching" @open="showInfo"/>
     </div>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
       <h1 tabindex="-1">{{ mode === 'create' ? 'Create a room' : 'Join a room' }}</h1>
-      <label>Display name<input data-testid="name" required maxlength="24" v-model.trim="name" @input="error=''" autocomplete="nickname" placeholder="Your name"></label>
-      <label v-if="mode==='join'">Room code<input data-testid="code" required maxlength="6" minlength="6" v-model.trim="code" @input="error=''" :aria-invalid="!!error && !error.includes('name')" :aria-describedby="error ? 'form-error' : undefined" placeholder="ABC123" style="text-transform:uppercase"></label>
+      <label>Display name<input data-testid="name" required maxlength="24" :readonly="busy" v-model.trim="name" @input="error=''" autocomplete="nickname" placeholder="Your name"></label>
+      <label v-if="mode==='join'">Room code<input data-testid="code" required maxlength="6" minlength="6" :readonly="busy" v-model.trim="code" @input="error=''" :aria-invalid="!!error && !error.includes('name')" :aria-describedby="error ? 'form-error' : undefined" placeholder="ABC123" style="text-transform:uppercase"></label>
       <small v-if="error" id="form-error" role="alert">{{ error }}</small>
       <button class="mint" data-testid="submit" :disabled="busy || !name">{{ mode === 'create' ? 'Create room' : 'Join room' }}<ArrowRight/></button>
     </form>
@@ -288,6 +293,6 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
         <a v-if="item.reference?.startsWith('https://')" :href="item.reference" target="_blank" rel="noopener noreferrer">View question source</a>
       </article>
     </details>
-    <SiteLinks v-if="game.phase==='finished'" @open="showInfo"/>
+    <SiteLinks v-if="game.phase==='finished'" :disabled="launching" @open="showInfo"/>
   </main>
 </template>

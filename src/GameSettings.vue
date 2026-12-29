@@ -3,11 +3,12 @@ import { ref } from 'vue'
 import { Check, Settings, Timer } from '@lucide/vue'
 
 const timed = defineModel<boolean>('timed', { required: true })
+defineProps<{ disabled: boolean }>()
 const dialog = ref<HTMLDialogElement>()
 </script>
 
 <template>
-  <button class="small" aria-label="Settings" data-testid="settings" @click="dialog?.showModal()">
+  <button class="small" aria-label="Settings" data-testid="settings" :disabled="disabled" @click="dialog?.showModal()">
     <Settings/><span>Settings</span>
   </button>
   <dialog ref="dialog" aria-labelledby="settings-title">

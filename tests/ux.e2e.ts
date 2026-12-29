@@ -93,6 +93,56 @@ async function checkReconnectExit(guest: Page) {
   leave.releaseSnapshot()
 }
 
+async function assertLaunchToolsDisabled(page: Page) {
+  assert(await button(page, 'How to play').isDisabled())
+  assert(await page.getByTestId('settings').isDisabled())
+}
+
+async function checkDelayedQuickPlay() {
+  const page = await open(1280, 640)
+  const questions = gate()
+  await page.route('**/api/solo*', async route => {
+    await questions.promise
+    await route.fulfill({ json: [] })
+  })
+  await page.getByTestId('solo').click()
+  await assertLaunchToolsDisabled(page)
+  for (const section of ['About', 'Credits', 'Contact']) assert(await button(page, section).isDisabled())
+  await button(page, 'Credits').dispatchEvent('click')
+  await page.getByRole('heading', { name: 'Pick a mode' }).waitFor()
+  questions.release()
+  await page.getByTestId('prompt').waitFor()
+  await page.close()
+}
+
+async function checkDelayedJoin(guest: Page) {
+  const holdMessages = await controlRoomMessages(guest)
+  const reply = holdMessages()
+  const name = guest.getByTestId('name')
+  const code = guest.getByTestId('code')
+  await guest.getByTestId('join').click()
+  await name.fill('Guest')
+  await code.fill('000000')
+  await guest.getByTestId('submit').click()
+  await assertLaunchToolsDisabled(guest)
+  for (const field of [name, code]) {
+    assert(await field.isEnabled())
+    assert(!(await field.isEditable()))
+    await field.press('Backspace')
+  }
+  reply.releaseAck()
+  reply.releaseSnapshot()
+  await guest.getByRole('alert').filter({ hasText: 'Room not found. Check the code and try again.' }).waitFor()
+  assert.equal(await name.inputValue(), 'Guest')
+  assert.equal(await code.inputValue(), '000000')
+  assert(await name.isEditable())
+  assert(await code.isEditable())
+  assert(await button(guest, 'How to play').isEnabled())
+  const retry = holdMessages()
+  retry.releaseAck()
+  retry.releaseSnapshot()
+}
+
 const extraPlayers: WebSocket[] = []
 async function checkFullLobby(host: Page, code: string) {
   const address = new URL('/ws/' + code, url)
@@ -150,11 +200,20 @@ try {
     await page.close()
   }
 
+  await checkDelayedQuickPlay()
   const host = await open(375, 667)
+  const holdCreate = await controlRoomMessages(host)
+  const create = holdCreate()
   await host.getByTestId('create').click()
   await host.getByTestId('name').fill('Host')
   await host.getByTestId('submit').click()
+  await assertLaunchToolsDisabled(host)
+  const help = host.locator('dialog[aria-labelledby="instructions"]')
+  await help.evaluate(dialog => (dialog as HTMLDialogElement).showModal())
+  create.releaseAck()
+  create.releaseSnapshot()
   const code = await host.getByTestId('room-code').innerText()
+  await help.waitFor({ state: 'detached' })
   await host.evaluate(() => {
     let first = true
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -170,8 +229,7 @@ try {
   await host.getByText(/copy it manually/).waitFor()
 
   const guest = await open(360, 640)
-  await guest.getByTestId('join').click()
-  await guest.getByTestId('name').fill('Guest')
+  await checkDelayedJoin(guest)
   await guest.getByTestId('code').fill(code)
   await guest.getByTestId('submit').click()
   await guest.getByTestId('room-code').waitFor()
@@ -186,7 +244,7 @@ try {
   await checkReconnectExit(guest)
   await host.getByTestId('alone').waitFor()
   assert.deepEqual(errors, [])
-  console.log('Passed home, information, retry, settings, Back, solo and room exits, reconnect, clipboard, Scores, and the full lobby')
+  console.log('Passed launch races, home, information, retry, settings, Back, solo and room exits, reconnect, clipboard, Scores, and the full lobby')
 } finally {
   for (const socket of extraPlayers) socket.close()
   await browser.close()

@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { CircleHelp, LogOut, X } from '@lucide/vue'
 import GameSettings from './GameSettings.vue'
 
-defineProps<{ playing: boolean; solo: boolean }>()
+defineProps<{ playing: boolean; solo: boolean; disabled: boolean }>()
 const emit = defineEmits<{ leave: []; credits: [] }>()
 const timed = defineModel<boolean>('timed', { required: true })
 const help = ref<HTMLDialogElement>()
@@ -14,11 +14,11 @@ const help = ref<HTMLDialogElement>()
     <div class="brand"><img src="/bolt.svg" alt="">QuizBolt</div>
     <button v-if="playing" class="small" @click="emit('leave')"><LogOut/> Leave {{ solo ? 'quiz' : 'room' }}</button>
     <div v-else class="tools">
-      <GameSettings v-model:timed="timed"/>
-      <button class="small" @click="help?.showModal()"><CircleHelp/> How to play</button>
+      <GameSettings v-model:timed="timed" :disabled="disabled"/>
+      <button class="small" :disabled="disabled" @click="help?.showModal()"><CircleHelp/> How to play</button>
     </div>
   </header>
-  <dialog ref="help" aria-labelledby="instructions">
+  <dialog v-if="!playing" ref="help" aria-labelledby="instructions">
     <button class="small close" aria-label="Close instructions" @click="help?.close()"><X/></button>
     <h2 id="instructions">How to play</h2>
     <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>
