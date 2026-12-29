@@ -1,0 +1,178 @@
+import type { Card } from './protocol.ts'
+
+import { sample } from './sample.ts'
+
+const questions: Card[] = [
+  {
+    category: 'Space',
+    prompt: 'Which planet takes longer to rotate once than to orbit the Sun?',
+    options: ['Mars', 'Venus', 'Saturn', 'Neptune'],
+    correct: 1,
+    explanation: 'Venus takes about 243 Earth days to rotate and 225 to orbit the Sun.',
+  },
+  {
+    category: 'Language',
+    prompt: 'Which writing system was developed in Korea in the 15th century?',
+    options: ['Hangul', 'Hiragana', 'Cyrillic', 'Devanagari'],
+    correct: 0,
+    explanation: 'King Sejong commissioned Hangul to make reading and writing more accessible.',
+  },
+  {
+    category: 'Music',
+    prompt: 'Which part of a grand piano strikes the strings when you press a key?',
+    options: ['A damper', 'A bridge', 'A hammer', 'A pedal'],
+    correct: 2,
+    explanation: 'Each key sets a felt-covered hammer in motion.',
+  },
+  {
+    category: 'Earth',
+    prompt: 'Which layer of Earth is primarily liquid iron alloy?',
+    options: ['The crust', 'The inner core', 'The mantle', 'The outer core'],
+    correct: 3,
+    explanation: 'Motion in the liquid outer core helps generate Earth’s magnetic field.',
+  },
+  {
+    category: 'Art',
+    prompt: 'What surface did artists traditionally paint onto when making a fresco?',
+    options: ['Polished marble', 'Wet plaster', 'Stretched silk', 'Glazed ceramic'],
+    correct: 1,
+    explanation: 'In a true fresco, pigment becomes part of the plaster as it dries.',
+  },
+  {
+    category: 'Sport',
+    prompt: 'In curling, what do players typically aim the stone toward?',
+    options: ['The house', 'The nest', 'The lane', 'The pocket'],
+    correct: 0,
+    explanation: 'The house is the set of concentric circles at the end of the ice.',
+  },
+  {
+    category: 'Food',
+    prompt: 'Which ingredient gives traditional hummus its sesame flavor?',
+    options: ['Sumac', 'Za’atar', 'Tahini', 'Harissa'],
+    correct: 2,
+    explanation: 'Tahini is a paste made from ground sesame seeds.',
+  },
+  {
+    category: 'Geography',
+    prompt: 'Which river runs through Vienna, Bratislava, Budapest, and Belgrade?',
+    options: ['The Rhine', 'The Seine', 'The Po', 'The Danube'],
+    correct: 3,
+    explanation: 'The Danube links these four capitals on its way to the Black Sea.',
+  },
+  {
+    category: 'Nature',
+    prompt: 'What makes the blood of many octopuses appear blue when oxygenated?',
+    options: ['A copper-based protein', 'A blue pigment from food', 'Dissolved salt', 'Microscopic algae'],
+    correct: 0,
+    explanation: 'Copper in the oxygen-carrying protein hemocyanin gives it a blue color when bound to oxygen.',
+  },
+  {
+    category: 'History',
+    prompt: 'Which ancient city was buried alongside Pompeii by the eruption of Vesuvius in 79 CE?',
+    options: ['Corinth', 'Herculaneum', 'Carthage', 'Ephesus'],
+    correct: 1,
+    explanation: 'Volcanic material buried Herculaneum and preserved some of its wooden structures.',
+  },
+  {
+    category: 'Physics',
+    prompt: 'What causes the pitch of a passing siren to sound lower once it is moving away?',
+    options: ['Reflection', 'Resonance', 'The Doppler effect', 'The photoelectric effect'],
+    correct: 2,
+    explanation: 'As the siren moves away, its sound waves arrive farther apart, lowering the perceived pitch.',
+  },
+  {
+    category: 'Games',
+    prompt: 'Which chess piece changes squares during castling alongside the king?',
+    options: ['Queen', 'Knight', 'Bishop', 'Rook'],
+    correct: 3,
+    explanation: 'The king moves two squares toward a rook, and that rook moves to the square the king crossed.',
+  },
+  {
+    category: 'Books',
+    prompt: 'What kind of creature is Charlotte in Charlotte’s Web?',
+    options: ['A spider', 'A goose', 'A mouse', 'A moth'],
+    correct: 0,
+    explanation: 'Charlotte is a spider who spins words into her web to help Wilbur.',
+  },
+  {
+    category: 'Engineering',
+    prompt: 'What part of a suspension bridge typically supports the deck from above?',
+    options: ['Road barriers', 'Vertical hangers', 'Expansion joints', 'Anchor bolts'],
+    correct: 1,
+    explanation: 'Vertical hangers transfer the deck’s weight to the main suspension cables.',
+  },
+  {
+    category: 'Plants',
+    prompt: 'Which part of the crocus plant is dried to make saffron?',
+    options: ['Its roots', 'Its seeds', 'Its stigmas', 'Its petals'],
+    correct: 2,
+    explanation: 'Each saffron crocus flower has three stigmas, which are harvested and dried.',
+  },
+  {
+    category: 'Film',
+    prompt: 'What is a foley artist most likely to record for a film?',
+    options: ['Opening narration', 'Orchestra music', 'Actor interviews', 'Footsteps and rustling fabric'],
+    correct: 3,
+    explanation: 'Foley artists perform everyday sounds in sync with the action on screen.',
+  },
+  {
+    category: 'Weather',
+    prompt: 'Why does frost often form first on a car roof parked under a clear night sky?',
+    options: ['The roof loses heat by radiation', 'Moonlight directly freezes the roof', 'Wind raises the freezing point', 'Glass releases moisture'],
+    correct: 0,
+    explanation: 'Under a clear sky, the roof can radiate enough heat to cool below freezing, even if the air nearby is slightly warmer.',
+  },
+  {
+    category: 'Design',
+    prompt: 'What does a type designer adjust when kerning a pair of letters?',
+    options: ['The thickness of both letters', 'The space between those letters', 'The size of the entire line', 'The slant of both letters'],
+    correct: 1,
+    explanation: 'Kerning adjusts the spacing of specific pairs, such as A and V.',
+  },
+  {
+    category: 'Chemistry',
+    prompt: 'What gas creates the bubbles when baking soda reacts with vinegar?',
+    options: ['Oxygen', 'Nitrogen', 'Carbon dioxide', 'Helium'],
+    correct: 2,
+    explanation: 'The acid in vinegar reacts with baking soda and releases carbon dioxide.',
+  },
+  {
+    category: 'Oceans',
+    prompt: 'Which ocean contains the Mariana Trench?',
+    options: ['Atlantic', 'Indian', 'Arctic', 'Pacific'],
+    correct: 3,
+    explanation: 'The Mariana Trench lies in the western Pacific Ocean near the Mariana Islands.',
+  },
+  {
+    category: 'Technology',
+    prompt: 'In a spreadsheet, what happens when you copy a formula containing $A$1 to another cell?',
+    options: ['The reference stays $A$1', 'The reference follows the new row', 'The reference follows the new column', 'The reference becomes plain text'],
+    correct: 0,
+    explanation: 'The two dollar signs lock both the column and row of the reference.',
+  },
+  {
+    category: 'Architecture',
+    prompt: 'What is the name for the central opening at the top of the Pantheon’s dome in Rome?',
+    options: ['An atrium', 'An oculus', 'A cornice', 'A nave'],
+    correct: 1,
+    explanation: 'The open oculus admits daylight and also lets rain enter the building.',
+  },
+  {
+    category: 'Animals',
+    prompt: 'Which animal can rotate its hind flippers forward to walk on land?',
+    options: ['A harbor seal', 'A bottlenose dolphin', 'A sea lion', 'A manatee'],
+    correct: 2,
+    explanation: 'Sea lions rotate their hind flippers under their bodies to walk on land.',
+  },
+  {
+    category: 'Computing',
+    prompt: 'Which of these takes its name from a 19th-century mathematician?',
+    options: ['Bluetooth', 'Ethernet', 'Unicode', 'Boolean logic'],
+    correct: 3,
+    explanation: 'Boolean logic is named for George Boole, who developed an algebra of logical operations.',
+  },
+]
+
+export function deck(count: number) {
+  return sample(questions, count)
+}

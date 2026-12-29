@@ -1,0 +1,261 @@
+import { DurableObject } from 'cloudflare:workers'
+import { deck } from './questions.ts'
+import type { Card, Player, Reply, State } from '../shared/protocol.ts'
+
+interface Member extends Player {
+  token: string
+  socketId?: string
+  choice: number | null
+}
+interface Room {
+  code: string
+  host: string
+  players: Member[]
+  cards: Card[]
+  phase: State['phase']
+  round: number
+  roundId: string
+  deadline: number
+  expiresAt: number
+}
+interface Connection { id: string; code: string; create: boolean }
+interface Timing { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
+type Message = Record<string, unknown>
+const roundCount = 5
+
+function parse(raw: string | ArrayBuffer): Message {
+  if (typeof raw === 'string' && raw.length <= 4096) {
+    try {
+      const data = JSON.parse(raw)
+      if (data && typeof data === 'object') return data
+    } catch { /* Invalid messages receive an error acknowledgement. */ }
+  }
+  return {}
+}
+
+function allAnswered(room: Room) {
+  const online = room.players.filter(p => p.online)
+  return online.length > 0 && online.every(p => p.answered)
+}
+
+export class QuizRoom extends DurableObject<Timing> {
+  private get questionMs() { return Number(this.env.QUESTION_MS) || 15_000 }
+  private get revealMs() { return Number(this.env.REVEAL_MS) || 4_000 }
+
+  fetch(request: Request) {
+    const code = request.headers.get('X-Quiz-Code')
+    if (!code || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('WebSocket required', { status: 426 })
+    }
+    const [client, server] = Object.values(new WebSocketPair())
+    const connection: Connection = {
+      code, id: crypto.randomUUID(), create: request.headers.get('X-Quiz-Create') === '1',
+    }
+    this.ctx.acceptWebSocket(server, [connection.id])
+    server.serializeAttachment(connection)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  private begin(room: Room) {
+    if (room.round === room.cards.length) {
+      room.phase = 'finished'
+      room.deadline = 0
+      return
+    }
+    room.round++
+    room.roundId = crypto.randomUUID()
+    room.phase = 'question'
+    room.deadline = Date.now() + this.questionMs
+    for (const player of room.players) {
+      player.choice = null
+      player.answered = false
+    }
+  }
+
+  private reveal(room: Room) {
+    const card = room.cards[room.round - 1]
+    for (const player of room.players) {
+      if (player.choice === card.correct) player.score += 100
+    }
+    room.phase = 'reveal'
+    room.deadline = Date.now() + this.revealMs
+  }
+
+  // SQLite-backed synchronous KV keeps each read/modify/write in one event turn.
+  private load(reconcile = false) {
+    const room = this.ctx.storage.kv.get<Room>('room')
+    if (!room || (room.expiresAt && room.expiresAt <= Date.now())) return
+    if (!reconcile) return room
+    // A runtime restart can drop connections without delivering close events.
+    // Hibernating sockets, in contrast, remain discoverable through their tags.
+    for (const member of room.players) {
+      if (member.socketId && !this.ctx.getWebSockets(member.socketId).length) {
+        member.online = false
+        delete member.socketId
+      }
+    }
+    return room
+  }
+
+  private advance(room: Room) {
+    if (!room.deadline || Date.now() < room.deadline) return false
+    if (room.phase === 'question') this.reveal(room)
+    else this.begin(room)
+    return true
+  }
+
+  private save(room?: Room) {
+    const storage = this.ctx.storage
+    if (!room?.players.length) {
+      storage.kv.delete('room')
+      return storage.deleteAlarm()
+    }
+    storage.kv.put('room', room)
+    const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity)
+    return Number.isFinite(next) ? storage.setAlarm(next) : storage.deleteAlarm()
+  }
+
+  alarm() {
+    const room = this.load()
+    const advanced = room && this.advance(room)
+    const saved = this.save(room)
+    if (room && advanced) this.publish(room)
+    return saved
+  }
+
+  private detach(room: Room, member: Member, leave: boolean) {
+    member.online = false
+    delete member.socketId
+    if (leave) room.players = room.players.filter(p => p !== member)
+    const next = room.players.find(p => p.online)
+    if (!next) room.expiresAt = Date.now() + (Number(this.env.EMPTY_ROOM_MS) || 300_000)
+    else if (member.id === room.host) room.host = next.id
+    if (room.phase === 'question' && allAnswered(room)) this.reveal(room)
+  }
+
+  webSocketClose(ws: WebSocket) {
+    const room = this.load()
+    const member = room?.players.find(p => p.socketId === ws.deserializeAttachment().id)
+    if (!room || !member) return
+    this.advance(room)
+    this.detach(room, member, false)
+    const saved = this.save(room)
+    this.publish(room)
+    return saved
+  }
+
+  webSocketError(ws: WebSocket) {
+    return this.webSocketClose(ws)
+  }
+
+  private handle(room: Room, socket: Connection, data: Message): Reply {
+    let member = room.players.find(p => p.socketId === socket.id)
+    if (data.type === 'join' || data.type === 'create' || data.type === 'resume') {
+      if (member) return { error: 'Leave your current room first.' }
+      if (data.type === 'resume') {
+        member = room.players.find(p => p.token === data.token)
+        if (!member) return { error: 'This room session has expired.' }
+        if (member.socketId) {
+          for (const previous of this.ctx.getWebSockets(member.socketId)) {
+            previous.close(4001, 'Session resumed elsewhere')
+          }
+        }
+      } else {
+        const name = typeof data.name === 'string' ? data.name.trim().replace(/\s+/g, ' ').slice(0, 24) : ''
+        if (!name) return { error: 'Enter a display name.' }
+        if (room.phase !== 'lobby') return { error: 'This room already started. Ask the host for a new room.' }
+        if (room.players.some(p => p.name.toLowerCase() === name.toLowerCase())) {
+          return { error: 'That name is taken. Try a different one.' }
+        }
+        if (room.players.length >= 12) return { error: 'This room is full.' }
+        member = {
+          id: crypto.randomUUID(), token: crypto.randomUUID(), name,
+          online: true, score: 0, answered: false, choice: null,
+        }
+        room.players.push(member)
+      }
+      room.expiresAt = 0
+      member.online = true
+      member.socketId = socket.id
+      if (!room.players.some(p => p.id === room.host && p.online)) room.host = member.id
+      return { session: { code: room.code, token: member.token } }
+    }
+    if (!member) return { error: 'Join the room first.' }
+    switch (data.type) {
+      case 'leave':
+        this.detach(room, member, true)
+        return {}
+      case 'start':
+        if (room.host !== member.id) return { error: 'Only the host can start.' }
+        if (room.phase !== 'lobby' && room.phase !== 'finished') return { error: 'The game is running.' }
+        if (room.players.filter(p => p.online).length < 2) return { error: 'At least two online players are needed.' }
+        room.cards = deck(roundCount)
+        room.round = 0
+        for (const player of room.players) player.score = 0
+        this.begin(room)
+        return {}
+      case 'answer': {
+        if (room.phase !== 'question' || data.roundId !== room.roundId) return { error: 'This question is closed.' }
+        if (member.answered) return { error: 'Your answer is already locked.' }
+        const choice = data.choice
+        const card = room.cards[room.round - 1]
+        if (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 0 || choice >= card.options.length) {
+          return { error: 'Choose one of the answers.' }
+        }
+        member.choice = choice
+        member.answered = true
+        if (allAnswered(room)) this.reveal(room)
+        return {}
+      }
+      default: return { error: 'Invalid message.' }
+    }
+  }
+
+  webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    const data = parse(raw)
+    const socket: Connection = ws.deserializeAttachment()
+    const ack = (reply: Reply) => ws.send(JSON.stringify({ type: 'ack', ...reply }))
+    let room = this.load(data.type === 'resume' || data.type === 'join')
+    if (data.type === 'create') {
+      if (!socket.create || room) return ack({ error: 'Room unavailable. Please try again.' })
+      room = {
+        code: socket.code, host: '', players: [], cards: [], phase: 'lobby',
+        round: 0, roundId: '', deadline: 0, expiresAt: 0,
+      }
+    }
+    if (!room) return ack({ error: data.type === 'resume'
+      ? 'This room session has expired.' : 'Room not found. Check the code and try again.' })
+    const advanced = this.advance(room)
+    const reply = this.handle(room, socket, data)
+    if (reply.error && !advanced) return ack(reply)
+    const saved = this.save(room)
+    ack(reply)
+    this.publish(room)
+    return saved
+  }
+
+  private publish(room: Room) {
+    const card = room.cards[room.round - 1]
+    const players = room.players
+      .map(({ id, name, score, online, answered }) => ({ id, name, score, online, answered }))
+      .sort((a, b) => b.score - a.score)
+    const revealed = room.phase === 'reveal'
+    const active = room.phase === 'question'
+    for (const member of room.players) {
+      if (!member.socketId) continue
+      const state: State = {
+        code: room.code, host: room.host, me: member.id, players,
+        phase: room.phase, round: room.round, total: roundCount, roundId: room.roundId,
+        question: active || revealed ? { category: card.category, prompt: card.prompt, options: card.options } : undefined,
+        choice: member.choice,
+        correct: revealed ? card.correct : undefined,
+        explanation: revealed ? card.explanation : undefined,
+        deadline: room.deadline, now: Date.now(),
+        duration: active ? this.questionMs : revealed ? this.revealMs : 0,
+      }
+      for (const ws of this.ctx.getWebSockets(member.socketId)) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'state', state }))
+      }
+    }
+  }
+}

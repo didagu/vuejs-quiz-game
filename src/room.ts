@@ -1,0 +1,144 @@
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import type { Command, Handshake, ServerMessage, Session, State } from '../shared/protocol.ts'
+
+const key = 'quizbolt-room'
+export function useRoom() {
+  const room = shallowRef<State>()
+  const error = ref('')
+  const online = ref(false)
+  const busy = ref(false)
+  const session = ref<Session | undefined>()
+  try {
+    session.value = JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined
+  } catch {
+    sessionStorage.removeItem(key)
+  }
+  const offline = computed(() => !!session.value && !online.value)
+  const clock = ref(0)
+  let offset = 0
+  let socket: WebSocket | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let retryDelay = 250
+
+  const ticker = setInterval(() => {
+    if (room.value?.duration) clock.value = performance.now() + offset
+  }, 100)
+  const remaining = computed(() => Math.max(0, (room.value?.deadline ?? 0) - clock.value))
+
+  function disconnect() {
+    clearTimeout(retry)
+    const previous = socket
+    socket = undefined
+    previous?.close()
+    online.value = busy.value = false
+  }
+
+  function reset() {
+    disconnect()
+    room.value = session.value = undefined
+    sessionStorage.removeItem(key)
+    retryDelay = 250
+  }
+
+  function resume() {
+    const seat = session.value
+    if (seat && !socket && navigator.onLine) connect(seat.code, { type: 'resume', token: seat.token })
+  }
+
+  function connect(path: string, handshake: Handshake) {
+    const address = new URL('/ws/' + path, window.location.href)
+    address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:'
+    const connection = new WebSocket(address)
+    socket = connection
+    busy.value = true
+    let handshaking = true
+    connection.addEventListener('open', () => {
+      if (socket === connection) connection.send(JSON.stringify(handshake))
+    })
+    connection.addEventListener('message', (event: MessageEvent<string>) => {
+      if (socket !== connection) return
+      const message: ServerMessage = JSON.parse(event.data)
+      if (message.type === 'ack') {
+        busy.value = false
+        error.value = message.error ?? ''
+        if (handshaking) {
+          handshaking = false
+          if (message.error) {
+            reset()
+            return
+          }
+          if (message.session) {
+            session.value = message.session
+            sessionStorage.setItem(key, JSON.stringify(message.session))
+          }
+          online.value = true
+          retryDelay = 250
+        }
+      } else if (message.type === 'state') {
+        const { state } = message
+        if (state.roundId !== room.value?.roundId || state.phase !== room.value?.phase) error.value = ''
+        offset = state.now - performance.now()
+        clock.value = state.now
+        room.value = state
+      }
+    })
+    connection.addEventListener('close', ({ code }) => {
+      if (socket !== connection) return
+      socket = undefined
+      online.value = busy.value = false
+      if (code === 4001) {
+        reset()
+        error.value = 'Your seat moved to another tab.'
+      } else if (session.value) {
+        retry = setTimeout(resume, retryDelay)
+        retryDelay = Math.min(retryDelay * 2, 4000)
+      } else {
+        error.value = 'Could not connect to the game server. Try again in a moment.'
+      }
+    })
+  }
+
+  function enter(name: string, code?: string) {
+    if (busy.value || session.value) return
+    error.value = ''
+    if (code === undefined) {
+      connect('new', { type: 'create', name })
+    } else {
+      const roomCode = code.trim().toUpperCase()
+      if (!/^[A-Z0-9]{6}$/.test(roomCode)) {
+        error.value = 'Enter a six-character room code.'
+        return
+      }
+      connect(roomCode, { type: 'join', name })
+    }
+  }
+
+  function send(command: Command) {
+    if (!online.value || busy.value || socket?.readyState !== WebSocket.OPEN) return
+    busy.value = true
+    socket.send(JSON.stringify(command))
+  }
+  function start() {
+    send({ type: 'start' })
+  }
+  function answer(choice: number) {
+    if (room.value) send({ type: 'answer', roundId: room.value.roundId, choice })
+  }
+  function leave() {
+    if (socket?.readyState === WebSocket.OPEN && online.value) socket.send(JSON.stringify({ type: 'leave' }))
+    reset()
+    error.value = ''
+  }
+
+  // A browser can go offline before the socket's close handshake completes.
+  window.addEventListener('offline', disconnect)
+  window.addEventListener('online', resume)
+  resume()
+  onScopeDispose(() => {
+    window.removeEventListener('offline', disconnect)
+    window.removeEventListener('online', resume)
+    clearInterval(ticker)
+    disconnect()
+  })
+  return { room, error, offline, busy, remaining, enter, start, answer, leave }
+}
