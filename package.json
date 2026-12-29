@@ -14,6 +14,7 @@
     "test": "npm run test:go && npm run questions:compile && vite build && tsx --test tests/*.test.ts",
     "test:naija": "tsx tests/naija.e2e.ts",
     "test:geography": "tsx tests/geography.e2e.ts",
+    "test:layout": "tsx tests/gameplay-layout.e2e.ts",
     "demo": "tsx tests/demo.ts",
     "deploy:check": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy",

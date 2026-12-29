@@ -19,6 +19,8 @@ Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its
 - **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
 - **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
 
+During a round, use **More** to read an explanation that needs extra space. On phones, **Scores** opens the standings while the quiz continues. The leaderboard is shown in full in the lobby and at the end.
+
 ## Custom quizzes
 
 Choose **Custom solo** from the home screen or **Customize quiz** as the host in a lobby or after a game. Choose 5, 10, 15 or 20 questions and 10, 15, 30 or 60 seconds per question. Solo also supports untimed play. The last submitted solo settings stay in this browser. Quick Play keeps its own timer preference.
@@ -81,6 +83,7 @@ npm run deploy:check
 DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
+DEMO_CHROME_CHANNEL=chrome npm run test:layout
 ```
 
 The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and reveal-only citations. It saves screenshots under `evidence/naija`.
