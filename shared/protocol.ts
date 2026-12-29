@@ -1,4 +1,5 @@
 export interface Question {
+  source?: "trivia"
   category: string
   prompt: string
   options: string[]

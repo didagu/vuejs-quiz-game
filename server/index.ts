@@ -1,8 +1,10 @@
 import { QuizRoom } from './game.ts'
 
+import { getCards, type BankEnv } from './bank.ts'
+export { QuestionBank } from './bank.ts'
 export { QuizRoom }
 
-interface Env {
+interface Env extends BankEnv {
   ROOMS: DurableObjectNamespace<QuizRoom>
 }
 
@@ -15,6 +17,11 @@ function newCode() {
 export default {
   fetch(request: Request, env: Env) {
     const url = new URL(request.url)
+    if (url.pathname === '/api/solo' && request.method === 'GET') {
+      return getCards(env, 'solo').then(cards => Response.json(cards, {
+        headers: { 'Cache-Control': 'no-store' },
+      }))
+    }
     const route = /^\/ws\/(new|[A-Z0-9]{6})$/.exec(url.pathname)
     if (!route) return new Response('Not found', { status: 404 })
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
