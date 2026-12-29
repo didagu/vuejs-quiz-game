@@ -2,8 +2,9 @@ import { ref, shallowRef } from 'vue'
 import { mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
 import { deck } from '../shared/questions.ts'
-
 import { defaultSettings, isFiltered, type QuizSettings } from '../shared/settings.ts'
+import { quizDeckSource } from '../shared/telemetry.ts'
+import { trackQuizAttempt } from './telemetry.ts'
 
 function isTriviaCard(value: unknown): value is Card {
   if (!value || typeof value !== 'object') return false
@@ -15,15 +16,15 @@ function isTriviaCard(value: unknown): value is Card {
     typeof card.correct === 'number' && Number.isInteger(card.correct) && card.correct >= 0 && card.correct < 4
 }
 
-async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<Card[]> {
+async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<Card[] | undefined> {
   try {
     const query = isFiltered(settings) ? '?' + new URLSearchParams({ settings: JSON.stringify(settings) }) : ''
     const response = await fetch('/api/solo' + query, { signal })
-    if (!response.ok) return []
+    if (!response.ok) return
     const data: unknown = await response.json()
-    return Array.isArray(data) ? data.slice(0, 25).filter(isTriviaCard) : []
+    if (Array.isArray(data)) return data.slice(0, 25).filter(isTriviaCard)
   } catch {
-    return []
+    return undefined
   }
 }
 
@@ -33,7 +34,9 @@ export function useSolo() {
   const recent: string[] = []
 
   const notice = ref('')
-  const offer = shallowRef<{ cards: Card[]; settings: QuizSettings; history: string[] }>()
+  const offer = shallowRef<{
+    cards: Card[]; settings: QuizSettings; history: string[]; track: ReturnType<typeof trackQuizAttempt>
+  }>()
 
   function clearOffer() {
     notice.value = ''
@@ -42,17 +45,23 @@ export function useSolo() {
 
   function acceptSolo() {
     if (!offer.value) return
-    const { cards, settings, history } = offer.value
+    const { cards, settings, history, track } = offer.value
     recent.splice(0, recent.length, ...history)
-    solo.value = new Solo(settings.seconds, undefined, cards)
+    solo.value = new Solo(settings.seconds, undefined, cards, () => {
+      track({ event: 'quiz_finished', rounds: cards.length })
+    })
     clearOffer()
   }
 
-  async function startSolo(timed: boolean, settings = { ...defaultSettings(false), seconds: timed ? 15 : 0 }) {
+  async function startSolo(timed: boolean, customSettings?: QuizSettings) {
     if (pending.value) return
     clearOffer()
     const request = new AbortController()
     pending.value = request
+    const settings = customSettings ?? { ...defaultSettings(false), seconds: timed ? 15 : 0 }
+    const track = trackQuizAttempt(customSettings ? 'custom' : 'quick')
+    const requestedAt = performance.now()
+    track({ event: 'quiz_start_requested' })
     const timeout = setTimeout(() => request.abort(), 3000)
     const remote = await fetchCards(request.signal, settings)
     clearTimeout(timeout)
@@ -60,13 +69,20 @@ export function useSolo() {
     if (pending.value !== request) return
     pending.value = undefined
     const history = [...recent]
-    const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(24), settings.count, history)
+    const cards = mixDeck(remote ?? [], isFiltered(settings) ? [] : deck(24), settings.count, history)
+    const durationMs = Math.round(performance.now() - requestedAt)
     if (!cards.length) {
+      track({ event: 'quiz_start_resolved', outcome: remote ? 'no_matches' : 'error', durationMs })
       notice.value = 'No matching questions are available right now. Try broader filters or Quick Play.'
       return
     }
-    offer.value = { cards, settings, history }
-    if (cards.length < settings.count) {
+    const shorter = cards.length < settings.count
+    track({
+      event: 'quiz_start_resolved', outcome: shorter ? 'shorter_offered' : 'started',
+      durationMs, rounds: cards.length, deckSource: quizDeckSource(cards),
+    })
+    offer.value = { cards, settings, history, track }
+    if (shorter) {
       notice.value = `Only ${cards.length} of ${settings.count} questions are ready. Play a shorter quiz or change your filters.`
       return
     }
@@ -86,7 +102,12 @@ export function useSolo() {
 export class Solo {
   readonly state: State
 
-  constructor(timed: boolean | number = false, private readonly clock = () => performance.now(), private readonly cards = deck(10)) {
+  constructor(
+    timed: boolean | number = false,
+    private readonly clock = () => performance.now(),
+    private readonly cards = deck(10),
+    private readonly onFinish?: () => void,
+  ) {
     this.state = {
       code: '',
       host: 'solo',
@@ -134,6 +155,7 @@ export class Solo {
 
     if (this.state.round === this.state.total) {
       this.state.phase = 'finished'
+      this.onFinish?.()
       return
     }
 
