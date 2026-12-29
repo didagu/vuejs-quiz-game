@@ -88,7 +88,7 @@ const progress = computed(() => {
         {{ lastRound ? 'See results' : 'Next' }} <ArrowRight aria-hidden="true"/>
       </button>
     </div>
-    <dialog v-if="reveal && hasMore" ref="details" aria-label="Answer explanation">
+    <dialog v-backdrop v-if="reveal && hasMore" ref="details" aria-label="Answer explanation">
       <h2>{{ game.question.options[game.correct!] }}</h2>
       <p>{{ game.explanation }}</p>
       <button class="mint wide" @click="details?.close()">Close</button>

@@ -11,7 +11,7 @@ const dialog = ref<HTMLDialogElement>()
   <button class="small" aria-label="Settings" data-testid="settings" :disabled="disabled" @click="dialog?.showModal()">
     <Settings/><span>Settings</span>
   </button>
-  <dialog ref="dialog" aria-labelledby="settings-title">
+  <dialog v-backdrop ref="dialog" aria-labelledby="settings-title">
     <h2 id="settings-title">Quick Play settings</h2>
     <label class="setting">
       <Timer/> Quick Play timer

@@ -18,7 +18,7 @@ const help = ref<HTMLDialogElement>()
       <button class="small" :disabled="disabled" @click="help?.showModal()"><CircleHelp/> How to play</button>
     </div>
   </header>
-  <dialog v-if="!playing" ref="help" aria-labelledby="instructions">
+  <dialog v-backdrop v-if="!playing" ref="help" aria-labelledby="instructions">
     <button class="small close" aria-label="Close instructions" @click="help?.close()"><X/></button>
     <h2 id="instructions">How to play</h2>
     <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>

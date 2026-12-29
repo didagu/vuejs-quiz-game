@@ -32,7 +32,7 @@ async function show() {
       <ChevronRight aria-hidden="true"/>
     </button>
     <Teleport v-if="open" to="body">
-      <dialog ref="dialog" class="setup-sheet" :aria-label="title" @close="open = false" @click.self="dialog?.close()">
+      <dialog v-backdrop ref="dialog" class="setup-sheet" :aria-label="title" @close="open = false">
         <div class="sheet">
           <div class="heading">
             <h2>{{ title }}</h2>
@@ -72,5 +72,4 @@ dialog {
 .content { overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; padding: 12px 10px 24px }
 fieldset { margin: 0; padding: 0; border: none; min-width: 0 }
 .wide { font: 800 18px var(--display); border-width: 2px; box-shadow: 2px 3px var(--ink); min-height: 52px }
-:global(body:has(.setup-sheet[open])) { overflow: hidden }
 </style>

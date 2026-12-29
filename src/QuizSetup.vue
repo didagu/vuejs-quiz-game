@@ -118,7 +118,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
 </script>
 
 <template>
-  <component :is="mobile ? 'main' : 'dialog'" ref="surface" class="setup" data-testid="quiz-setup"
+  <component v-backdrop :is="mobile ? 'main' : 'dialog'" ref="surface" class="setup" data-testid="quiz-setup"
     aria-labelledby="setup-title" @cancel.prevent="!saving && emit('cancel')">
     <div v-if="mobile" class="strip">
       <button class="bare" data-testid="setup-cancel" :disabled="saving" @click="emit('cancel')"><ArrowLeft/> Back</button>
@@ -258,7 +258,6 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
 </template>
 
 <style scoped>
-:global(html:has(dialog.setup[open])) { overflow: hidden }
 dialog.setup {
   width: min(1000px, 94vw); max-width: none; max-height: none; padding: 0; overflow: hidden;
 }

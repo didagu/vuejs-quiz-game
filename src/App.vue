@@ -202,7 +202,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
 <template>
   <QuizHeader v-if="!info && (!setup || !mobile)" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" :disabled="launching" @leave="requestExit" @credits="showInfo('Credits')"/>
   <SiteInfo v-if="info" :section="info" @back="info=undefined"/>
-  <dialog ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
+  <dialog v-backdrop ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
     <h2 id="exit-title">Leave this {{ solo ? 'quiz' : 'room' }}?</h2>
     <p id="exit-description">{{ solo ? 'Your progress in this quiz will be lost.' : 'You’ll lose your seat. The room clock keeps running for everyone.' }}</p>
     <div class="tools">
@@ -274,8 +274,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
         @customize="openSetup" @start="start"/>
       <button v-if="game.phase==='finished'" class="bare home-link" @click="home"><ArrowLeft/> Back to home</button>
     </section>
-    <dialog v-if="room && mobile && inRound" :key="game.roundId" ref="scores" class="score-sheet" aria-label="Leaderboard"
-      @click.self="scores?.close()">
+    <dialog v-backdrop v-if="room && mobile && inRound" :key="game.roundId" ref="scores" class="score-sheet" aria-label="Leaderboard">
       <button autofocus class="wide mint" @click="scores?.close()">Back to quiz
         <span role="timer">{{ reveal ? (game.round===game.total ? 'Results' : 'Next') : 'Time left' }} · {{ Math.ceil(timeLeft / 1000) }}s</span>
       </button>

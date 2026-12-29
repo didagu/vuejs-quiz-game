@@ -57,7 +57,8 @@ svg { flex-shrink: 0 }
 label { font-weight: 700 }
 input { display: block; width: 100%; margin-top: .4rem; font-weight: 500 }
 .close { float: right; padding: .55rem }
-dialog { max-width: min(90%,500px); color: inherit }
+html:has(dialog:modal) { overflow: hidden; overscroll-behavior: none }
+dialog { overscroll-behavior: contain; max-width: min(90%,500px); color: inherit }
 dialog::backdrop { background: #211d3180 }
 .notice { text-align:center; padding: .6rem; font-weight: 700 }
 .play { grid-template-columns: minmax(0,2fr) minmax(300px,1fr); align-items: start; gap: 24px 32px; margin: clamp(16px,6vh,68px) auto 70px }
