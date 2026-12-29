@@ -1,0 +1,71 @@
+name: QuizBolt
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run deploy:check
+
+  deploy:
+    needs: verify
+    if: github.repository == 'didagu/quizbolt' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://quizbolt.didagou.workers.dev
+    concurrency:
+      group: quizbolt-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.x
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - name: Publish the current master revision
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Configure the production deployment secret}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Configure the production account ID}"
+          test "$(git ls-remote https://github.com/didagu/quizbolt.git refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          ./node_modules/.bin/wrangler deploy --message "$GITHUB_SHA"
+      - name: Verify the deployed app
+        run: |
+          asset=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
+          for attempt in {1..6}; do
+            if curl -fsS --max-time 15 https://quizbolt.didagou.workers.dev/ | grep -Fq "$asset"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "The published page did not load the expected bundle."
+          exit 1

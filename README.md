@@ -1,5 +1,7 @@
 # QuizBolt
 
+[Play QuizBolt online](https://quizbolt.didagou.workers.dev)
+
 Play a five-round live quiz with 2–12 people or take ten solo questions at your own pace. Vue 3 and TypeScript run in the browser. Cloudflare Workers serves the Vite build and routes native WebSocket connections to one SQLite-backed Durable Object per room.
 
 ## Run locally
@@ -28,12 +30,15 @@ DEMO_CHROME_CHANNEL=chrome npm run demo
 
 The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 
-## Free family playtest
+## Releases
 
-1. Verify **Free** is the current plan under Cloudflare → Workers plans. Check account usage because other projects share the limits.
-2. Run `npx wrangler login` if needed and `npx wrangler whoami` to confirm the account. Check that the Worker name `quizbolt` is available or belongs to this project.
-3. Run the verification steps above. To publish, run `npm run deploy`. The [Wrangler configuration](wrangler.jsonc) serves the Vue assets and creates a SQLite-backed room namespace. No separate Node host or database is needed.
-4. Share the printed HTTPS address and lobby code privately. The website itself is public. Anyone with the address can create a room. Use nicknames. Check a phone on mobile data can join a desktop game over `wss` before the session.
+The [GitHub Actions workflow](.github/workflows/quizbolt.yml) runs tests, type checks, a Vite build and a Wrangler dry run on pull requests. Only the current commit on `master` can publish after verification. Production deployments run one at a time. The workflow checks that the public homepage references the expected JavaScript bundle.
+
+For deployment, configure a GitHub environment named `production` restricted to the `master` branch. Store the Cloudflare account ID as the environment variable `CLOUDFLARE_ACCOUNT_ID` and a QuizBolt-only deployment token as the environment secret `CLOUDFLARE_API_TOKEN`. Only the publish step receives these values. Never commit credentials or use a personal Wrangler login in Actions.
+
+For a manual release, verify Workers Free and the target account with the Cloudflare dashboard and `npx wrangler whoami`. Run the verification steps, then `npm run deploy` from the desired revision. A deployment can interrupt active sockets. To verify the live game, run `DEMO_URL=https://quizbolt.didagou.workers.dev DEMO_CHROME_CHANNEL=chrome npm run demo`.
+
+The site is public. Use nicknames and share the room code privately.
 
 ### Free quota estimate
 
