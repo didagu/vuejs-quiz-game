@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
+import { getCards, type BankEnv } from './bank.ts'
+import { mixDeck } from '../shared/sample.ts'
 import { deck } from './questions.ts'
 import type { Card, Player, Reply, State } from '../shared/protocol.ts'
 
@@ -12,6 +14,7 @@ interface Room {
   host: string
   players: Member[]
   cards: Card[]
+  recent?: string[]
   phase: State['phase']
   round: number
   roundId: string
@@ -19,7 +22,7 @@ interface Room {
   expiresAt: number
 }
 interface Connection { id: string; code: string; create: boolean }
-interface Timing { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
+interface Timing extends BankEnv { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
 type Message = Record<string, unknown>
 const roundCount = 5
 
@@ -81,7 +84,7 @@ export class QuizRoom extends DurableObject<Timing> {
     room.deadline = Date.now() + this.revealMs
   }
 
-  // SQLite-backed synchronous KV keeps each read/modify/write in one event turn.
+  // Only starting a game crosses an async boundary before saving the room.
   private load(reconcile = false) {
     const room = this.ctx.storage.kv.get<Room>('room')
     if (!room || (room.expiresAt && room.expiresAt <= Date.now())) return
@@ -185,15 +188,6 @@ export class QuizRoom extends DurableObject<Timing> {
       case 'leave':
         this.detach(room, member, true)
         return {}
-      case 'start':
-        if (room.host !== member.id) return { error: 'Only the host can start.' }
-        if (room.phase !== 'lobby' && room.phase !== 'finished') return { error: 'The game is running.' }
-        if (room.players.filter(p => p.online).length < 2) return { error: 'At least two online players are needed.' }
-        room.cards = deck(roundCount)
-        room.round = 0
-        for (const player of room.players) player.score = 0
-        this.begin(room)
-        return {}
       case 'answer': {
         if (room.phase !== 'question' || data.roundId !== room.roundId) return { error: 'This question is closed.' }
         if (member.answered) return { error: 'Your answer is already locked.' }
@@ -214,7 +208,9 @@ export class QuizRoom extends DurableObject<Timing> {
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const data = parse(raw)
     const socket: Connection = ws.deserializeAttachment()
-    const ack = (reply: Reply) => ws.send(JSON.stringify({ type: 'ack', ...reply }))
+    const ack = (reply: Reply) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ack', ...reply }))
+    }
     let room = this.load(data.type === 'resume' || data.type === 'join')
     if (data.type === 'create') {
       if (!socket.create || room) return ack({ error: 'Room unavailable. Please try again.' })
@@ -226,12 +222,32 @@ export class QuizRoom extends DurableObject<Timing> {
     if (!room) return ack({ error: data.type === 'resume'
       ? 'This room session has expired.' : 'Room not found. Check the code and try again.' })
     const advanced = this.advance(room)
-    const reply = this.handle(room, socket, data)
-    if (reply.error && !advanced) return ack(reply)
-    const saved = this.save(room)
-    ack(reply)
-    this.publish(room)
-    return saved
+    const finish = (reply: Reply) => {
+      if (reply.error && !advanced) return ack(reply)
+      const saved = this.save(room)
+      ack(reply)
+      this.publish(room)
+      return saved
+    }
+    if (data.type !== 'start') return finish(this.handle(room, socket, data))
+
+    const member = room.players.find(p => p.socketId === socket.id)
+    if (!member) return finish({ error: 'Join the room first.' })
+    if (room.host !== member.id) return finish({ error: 'Only the host can start.' })
+    if (room.phase !== 'lobby' && room.phase !== 'finished') return finish({ error: 'The game is running.' })
+    if (room.players.filter(p => p.online).length < 2) return finish({ error: 'At least two online players are needed.' })
+
+    // Queue joins, disconnects and duplicate starts until the bounded fetch and
+    // room write complete. The first question's timer starts after the fetch.
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const remote = await getCards(this.env, 'live')
+      room.recent ??= []
+      room.cards = mixDeck(remote, deck(12), roundCount, room.recent)
+      room.round = 0
+      for (const player of room.players) player.score = 0
+      this.begin(room)
+      return finish({})
+    })
   }
 
   private publish(room: Room) {
@@ -246,7 +262,9 @@ export class QuizRoom extends DurableObject<Timing> {
       const state: State = {
         code: room.code, host: room.host, me: member.id, players,
         phase: room.phase, round: room.round, total: roundCount, roundId: room.roundId,
-        question: active || revealed ? { category: card.category, prompt: card.prompt, options: card.options } : undefined,
+        question: active || revealed ? {
+          category: card.category, prompt: card.prompt, options: card.options, source: card.source,
+        } : undefined,
         choice: member.choice,
         correct: revealed ? card.correct : undefined,
         explanation: revealed ? card.explanation : undefined,

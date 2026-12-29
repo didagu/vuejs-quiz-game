@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createServer, type RequestListener } from 'node:http'
+import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { unstable_dev } from 'wrangler'
 import type { Command, ServerMessage as Message, Reply, State } from '../shared/protocol.ts'
@@ -7,7 +9,7 @@ async function fixture(t: TestContext, vars: Record<string, string> = {}) {
   const worker = await unstable_dev('server/index.ts', {
     local: true,
     port: 0,
-    vars,
+    vars: { TRIVIA_URL: 'off', ...vars },
     persist: false,
     logLevel: 'error',
     experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
@@ -241,4 +243,112 @@ test('separate room codes isolate simultaneous games and their player lists', as
   const waiting = await second.stateWhen(state => state.phase === 'lobby')
   assert.equal(waiting.code, b.code)
   assert.equal(waiting.players.length, 1)
+})
+
+async function provider(t: TestContext, respond: RequestListener) {
+  const server = createServer(respond)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  return `http://127.0.0.1:${address.port}/v2/questions`
+}
+
+test('live API rounds share one deck, restore locked answers and score on the server', async t => {
+  let requests = 0
+  const TRIVIA_URL = await provider(t, (_, response) => {
+    requests++
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify(Array.from({ length: 50 }, (_, i) => ({
+      id: String(i), type: 'text_choice', category: 'science', difficulty: 'easy',
+      question: { text: `Which value is equal to ${i} plus one?` },
+      correctAnswer: String(i + 1),
+      incorrectAnswers: [String(i), String(i + 2), String(i + 3)],
+    }))))
+  })
+  const connect = await fixture(t, { TRIVIA_URL, REVEAL_MS: '300' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  assert.match((await host.send({ type: 'start' })).error ?? '', /two online/)
+  let guest = await connect(session.code)
+  const joined = await guest.send({ type: 'join', name: 'Guest' })
+  assert(joined.session)
+  assert.match((await guest.send({ type: 'start' })).error ?? '', /host/)
+  assert.equal(requests, 0)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+
+  const soloUrl = new URL('/api/solo', host.socket.url)
+  soloUrl.protocol = 'http:'
+  const response = await fetch(soloUrl)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const solo = await response.json() as { prompt: string }[]
+  assert(solo.length > 0)
+  const prompts = new Set<string>()
+  for (let round = 1; round <= 5; round++) {
+    const playing = (state: State) => state.phase === 'question' && state.round === round
+    const first = await host.stateWhen(playing)
+    const second = await guest.stateWhen(playing)
+    assert.deepEqual(first.question, second.question)
+    assert.equal(first.deadline, second.deadline)
+    assert.equal(first.roundId, second.roundId)
+    assert.equal(first.correct, undefined)
+    assert(first.question && !('correct' in first.question))
+    assert.equal(first.question.source, 'trivia')
+    const { prompt, options } = first.question
+    assert(!solo.some(card => card.prompt === prompt))
+    assert(!prompts.has(prompt))
+    prompts.add(prompt)
+    const choice = options.indexOf(String(Number(prompt.match(/\d+/)?.[0]) + 1))
+    assert(choice >= 0)
+    const { roundId } = first
+    assert.deepEqual(await guest.send({ type: 'answer', roundId, choice }), {})
+    if (round === 1) {
+      guest.socket.close()
+      await host.stateWhen(state => state.players.some(player => !player.online))
+      guest = await connect(session.code)
+      assert.deepEqual((await guest.send({ type: 'resume', token: joined.session.token })).session, joined.session)
+      const resumed = await guest.stateWhen(playing)
+      assert.equal(resumed.choice, choice)
+      assert.equal(resumed.deadline, first.deadline)
+      assert.deepEqual(resumed.question, first.question)
+      assert.match((await guest.send({ type: 'answer', roundId, choice })).error ?? '', /locked/)
+    }
+    assert.deepEqual(await host.send({ type: 'answer', roundId, choice: (choice + 1) % 4 }), {})
+    const reveal = await host.stateWhen(state => state.phase === 'reveal' && state.roundId === roundId)
+    assert.equal(reveal.correct, choice)
+    assert.deepEqual(reveal.players.map(player => [player.name, player.score]), [['Guest', round * 100], ['Host', 0]])
+  }
+  await host.stateWhen(state => state.phase === 'finished')
+  assert.equal(requests, 1)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const replay = await host.stateWhen(state => state.phase === 'question')
+  assert(replay.question && !prompts.has(replay.question.prompt))
+  assert.equal(requests, 1)
+})
+
+test('a rate-limited provider still starts a synchronized local round', async t => {
+  let requests = 0
+  const TRIVIA_URL = await provider(t, (_, response) => {
+    requests++
+    response.writeHead(429).end()
+  })
+  const connect = await fixture(t, { TRIVIA_URL })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const first = await host.stateWhen(state => state.phase === 'question')
+  const second = await guest.stateWhen(state => state.phase === 'question')
+  assert.equal(requests, 1)
+  assert(first.question && !first.question.source)
+  assert.deepEqual(first.question, second.question)
+  assert.equal(first.deadline, second.deadline)
 })
