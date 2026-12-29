@@ -22,7 +22,8 @@
     "questions:validate": "node backend/go.mjs run ./cmd/quizbolt validate",
     "questions:compile": "node backend/go.mjs run ./cmd/quizbolt compile",
     "questions:stats": "node backend/go.mjs run ./cmd/quizbolt stats",
-    "test:go": "node backend/go.mjs vet ./... && node backend/go.mjs test ./..."
+    "test:go": "node backend/go.mjs vet ./... && node backend/go.mjs test ./...",
+    "test:ux": "tsx tests/ux.e2e.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",

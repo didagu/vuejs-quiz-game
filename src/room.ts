@@ -14,7 +14,9 @@ export function useRoom() {
   } catch {
     saveSession()
   }
-  const offline = computed(() => !!session.value && !online.value)
+  // A resume acknowledgement precedes the room snapshot. Keep the room
+  // page mounted until the snapshot arrives so Back cannot skip the game.
+  const offline = computed(() => !!session.value && (!online.value || !room.value))
   const clock = ref(0)
   let offset = 0
   let socket: WebSocket | undefined

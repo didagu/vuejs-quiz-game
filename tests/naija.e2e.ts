@@ -173,6 +173,7 @@ async function multiplayer(host: Page, guest: Page) {
   const guestScores: number[] = []
   for (let match = 0; match < 2; match++) {
     await host.getByTestId('start').click()
+    if (match) await Promise.all([host, guest].map(page => page.getByTestId('rematch').waitFor()))
     for (let round = 1; round <= 5; round++) {
       const [h, g] = await Promise.all([a.next('question', round), b.next('question', round)])
       assert.equal(h.settings?.edition, 'ng')
@@ -218,6 +219,9 @@ async function multiplayer(host: Page, guest: Page) {
     }
     for (const page of [host, guest]) assert.match(await page.getByTestId('finished').innerText(), /Ada wins/)
     await guestControls(guest)
+    await guest.getByText('Waiting for the host to start a rematch').waitFor()
+    await guest.locator('summary').click()
+    assert.equal(await guest.locator('article a').count(), 5)
     hostScores.push(Number(await host.getByTestId('score').innerText()))
     guestScores.push(Number(await guest.getByTestId('score').innerText()))
   }
@@ -225,7 +229,12 @@ async function multiplayer(host: Page, guest: Page) {
   assert.deepEqual(guestScores, [0, 0])
   for (const state of [...a.states, ...b.states]) {
     if (state.phase === 'reveal') continue
-    assert.doesNotMatch(JSON.stringify(state), /"(correct|explanation|reference|answer|cards|wrong)":/)
+    const { review, ...rest } = state
+    if (state.phase === 'finished') {
+      assert.equal(review?.length, state.total)
+      assert.ok(review?.every(item => item.answer && item.explanation && item.reference?.startsWith('https://')))
+    } else assert.equal(review, undefined)
+    assert.doesNotMatch(JSON.stringify(rest), /"(correct|explanation|reference|answer|cards|wrong)":/)
     assert.ok(state.players.every(player => !('choice' in player)))
   }
   return { uniqueQuestions: seen.size, hostScores, guestScores, reconnect: true }
