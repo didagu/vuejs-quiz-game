@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import type { Card } from '../shared/protocol.ts'
 import { modeFor, type Mode } from './mode.ts'
 import { naijaCards } from './naija.ts'
+import { geographyCards } from './geography.ts'
 import { isFiltered, type QuizSettings } from '../shared/settings.ts'
 import { fetchCards, providerUrl } from './provider.ts'
 
@@ -67,6 +68,7 @@ export class QuestionBank extends DurableObject<BankEnv> {
 
 export async function getCards(env: BankEnv, mode: Mode, settings?: QuizSettings): Promise<Card[]> {
   if (settings?.edition === 'ng') return naijaCards(mode, settings)
+  if (settings?.edition === 'geo') return geographyCards(mode, settings)
   if (env.TRIVIA_URL === 'off') return []
   let timer: ReturnType<typeof setTimeout> | undefined
   try {

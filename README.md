@@ -25,7 +25,22 @@ Choose **Custom solo** from the home screen or **Customize quiz** as the host in
 
 Pick any combination of difficulties, categories and up to three topics. Each question must match at least one selection in every active group. For example, Science with Easy and Medium and the Physics topic gives easy or medium science questions tagged Physics. Reset clears all filters.
 
+On mobile, tap **Game settings** to change the length, timer and difficulty. **Done** returns you to the setup screen with your choices. Global has separate **Categories** and **Topics** menus. Naija offers **Quick packs** or **Categories**. In Geography, tap a pack directly on the grid. Select **Play quiz** for solo or **Apply settings** for the room.
+
 The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
+
+## Geography
+
+Choose **Custom solo** or **Customize quiz** in a room, then **Geography**. The default **World mix** combines all three world question types, even in a five-question game. You can also practise one type at a time.
+
+| Pack | What you see | What you pick |
+| --- | --- | --- |
+| World flags | A national flag | The country |
+| Countries | A capital city | The country |
+| World capitals | A country | Its capital |
+| Nigerian states | A state or state capital | Its matching capital or state |
+
+The world packs cover 156 countries across solo and live play. Each country belongs to one mode. Choose Easy, Medium, Hard or a combination. The optional Nigerian states pack includes all 36 states in each mode and has no difficulty filter. The Worker supplies the questions and QuizBolt serves the flag images locally, even with `TRIVIA_URL=off`. See the [sources and licenses](content/geography.md).
 
 ## Naija Edition
 
@@ -65,6 +80,7 @@ npm run deploy:check
 # With the local game running in another terminal
 DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
+DEMO_CHROME_CHANNEL=chrome npm run test:geography
 ```
 
 The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and reveal-only citations. It saves screenshots under `evidence/naija`.

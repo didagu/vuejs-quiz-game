@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { getCards, type BankEnv } from './bank.ts'
 import { defaultSettings, isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
-import { mixDeck, promptKey } from '../shared/sample.ts'
+import { cardKey, mixDeck } from '../shared/sample.ts'
 import { deck } from './questions.ts'
 import { logQuizEvent } from './telemetry.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
@@ -293,7 +293,7 @@ export class QuizRoom extends DurableObject<Timing> {
           return ack({ error: 'At least two online players are needed.' })
         }
         // Previewing different filters must not consume the room's history.
-        const recent = [...(current.recent ?? current.cards.map(card => promptKey(card.prompt)))]
+        const recent = [...(current.recent ?? current.cards.map(cardKey))]
         const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
         if (!cards.length) {
           outcome = 'no_matches'
@@ -352,7 +352,7 @@ export class QuizRoom extends DurableObject<Timing> {
         total: room.phase === 'lobby' ? settings.count : room.cards.length,
         settings, available: room.prepared?.cards.length,
         question: active || revealed ? {
-          category: card.category, prompt: card.prompt, options: card.options, source: card.source,
+          category: card.category, prompt: card.prompt, options: card.options, source: card.source, flag: card.flag,
         } : undefined,
         choice: member.choice,
         correct: revealed ? card.correct : undefined,

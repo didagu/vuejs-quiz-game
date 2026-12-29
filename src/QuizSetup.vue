@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import {
-  ArrowLeft, ArrowRight, BookOpen, Brain, Check, Clapperboard, FlaskConical, Globe,
-  GraduationCap, Landmark, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
+  ArrowLeft, ArrowRight, BookOpen, Brain, Check, Clapperboard, Flag, FlaskConical, Globe,
+  GraduationCap, Landmark, Map, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
 } from '@lucide/vue'
-import { categories, defaultSettings, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
+import { categories, defaultSettings, geoPacks, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
+import PackArt from './PackArt.vue'
+import SetupSheet from './SetupSheet.vue'
 
 const props = defineProps<{
   initial: QuizSettings
   live: boolean
+  mobile: boolean
   busy: boolean
   notice: string
   available?: number
@@ -21,7 +24,27 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref<QuizSettings>({ ...props.initial })
+const geography = computed(() => draft.value.edition === 'geo')
+const geographyPacks = [
+  { key: 'world', icon: Shuffle, description: 'Flags, countries and capitals' },
+  { key: 'flags', icon: Flag, description: 'Which country flies this flag?' },
+  { key: 'countries', icon: Map, description: 'Name the country from its capital' },
+  { key: 'capitals', icon: Landmark, description: 'Name the capital of each country' },
+  { key: 'nigeria', icon: MapPin, description: 'Match states and capitals' },
+] as const
+
 const naija = computed(() => draft.value.edition === 'ng')
+const categoryLabels = computed(() => naija.value ? ngCategories : categories)
+const categorySummary = computed(() => {
+  const { categories, pack } = draft.value
+  return categories.map(key => categoryLabels.value[key]).join(', ') || (pack ? 'Choose instead of a pack' : 'Any category')
+})
+const rulesSummary = computed(() => {
+  const { count, seconds, difficulties, pack } = draft.value
+  const levels = difficulties.map(level => level[0].toUpperCase() + level.slice(1)).join(' + ')
+  return [`${count} questions`, seconds ? `${seconds}s each` : 'No timer', pack === 'nigeria' ? '' : levels || 'Mixed']
+    .filter(Boolean).join(' · ')
+})
 const icons: Record<string, typeof Brain> = {
   arts_and_literature: BookOpen, film_and_tv: Clapperboard, food_and_drink: Utensils,
   general_knowledge: Brain, geography: Globe, history: Landmark, music: Music,
@@ -52,10 +75,13 @@ function change(settings: Partial<QuizSettings>) {
   emit('changed')
 }
 
-function selectEdition(edition: 'global' | 'ng') {
+function selectEdition(edition: NonNullable<QuizSettings['edition']>) {
   if (edition === (draft.value.edition ?? 'global')) return
   search.value = ''
-  change({ edition, categories: [], tags: [], pack: undefined })
+  change({
+    edition, categories: [], tags: [],
+    pack: edition === 'geo' ? 'world' : undefined,
+  })
 }
 
 function reset() {
@@ -82,89 +108,117 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
   <main class="setup" data-testid="quiz-setup">
     <div class="strip">
       <button class="bare" data-testid="setup-cancel" :disabled="live && busy" @click="emit('cancel')"><ArrowLeft/> Back</button>
-      <button class="small" data-testid="setup-reset" :disabled="busy"
+      <div v-if="mobile" class="brand"><img src="/bolt.svg" alt="">QuizBolt</div>
+      <button :class="mobile ? 'bare' : 'small'" data-testid="setup-reset" :disabled="busy"
         @click="reset"><RotateCcw/> Reset</button>
     </div>
     <div class="panel">
       <h1 tabindex="-1">{{ live ? 'Room settings' : 'Set up your solo quiz' }}</h1>
-      <fieldset :disabled="busy">
+      <fieldset :disabled="busy" :class="{ geography }">
         <section class="editions">
-          <h2>Edition</h2>
-          <div class="row">
-            <button data-testid="edition-global" :aria-pressed="!naija" @click="selectEdition('global')">
-              <Globe/> Global
+          <h2 v-if="!mobile">Edition</h2>
+          <div class="row" role="group" aria-label="Edition">
+            <button data-testid="edition-global" :aria-pressed="!naija && !geography" @click="selectEdition('global')">
+              <Globe v-if="!mobile"/> Global
             </button>
             <button data-testid="edition-ng" :aria-pressed="naija" @click="selectEdition('ng')">
               <span class="flag" aria-hidden="true"></span> Naija
             </button>
-          </div>
-        </section>
-        <section v-if="naija" class="packs">
-          <h2>Quick packs <small>Pick a pack or choose your own categories below</small></h2>
-          <div class="chips">
-            <button v-for="(name, key) in ngPacks" :key="key" class="small" :data-testid="'pack-' + key"
-              :aria-pressed="draft.pack === key" @click="change({ pack: key, categories: [] })">{{ name }}</button>
-          </div>
-        </section>
-        <div class="rules">
-          <section>
-            <h2>Questions</h2>
-            <div class="row">
-              <button v-for="n in [5, 10, 15, 20]" :key="n" :data-testid="'count-' + n"
-                :aria-pressed="draft.count === n" @click="change({ count: n })">{{ n }}</button>
-            </div>
-          </section>
-          <section>
-            <h2>Time per question</h2>
-            <div class="row">
-              <button v-for="s in live ? [10, 15, 30, 60] : [0, 10, 15, 30, 60]" :key="s"
-                :data-testid="'seconds-' + s" :aria-pressed="draft.seconds === s"
-                @click="change({ seconds: s })">{{ s ? s + 's' : 'Off' }}</button>
-            </div>
-          </section>
-          <section>
-            <h2>Difficulty</h2>
-            <div class="row levels">
-              <button data-testid="difficulty-mixed" :aria-pressed="!draft.difficulties.length"
-                @click="change({ difficulties: [] })">Mixed</button>
-              <button v-for="level in ['easy', 'medium', 'hard']" :key="level" :data-testid="'difficulty-' + level"
-                :aria-pressed="draft.difficulties.includes(level)" @click="toggle('difficulties', level)">{{ level }}</button>
-            </div>
-          </section>
-        </div>
-        <section>
-          <h2>Categories <small>Pick one or more</small></h2>
-          <div class="cards">
-            <button data-testid="category-any" :aria-pressed="!draft.categories.length && !draft.pack"
-              @click="change({ categories: [], pack: undefined })"><Shuffle/> Any category</button>
-            <button v-for="(name, key) in (naija ? ngCategories : categories)" :key="key" :data-testid="'category-' + key"
-              :aria-pressed="draft.categories.includes(key)" @click="toggle('categories', key)">
-              <component :is="icons[key] || Brain"/>{{ name }}
-              <Check v-if="draft.categories.includes(key)" class="tick"/>
+            <button data-testid="edition-geo" :aria-pressed="geography" @click="selectEdition('geo')">
+              <Map v-if="!mobile"/> Geography
             </button>
           </div>
         </section>
-        <section v-if="!naija" class="topics">
-          <h2>Topics <small>Optional · {{ draft.tags.length }} of 3</small></h2>
-          <label v-if="draft.tags.length < 3">
-            <Search/>
-            <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
-              placeholder="Search topics" @keydown.esc="search = ''">
-          </label>
-          <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
-            <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
-              :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
+        <section v-if="geography" class="packs">
+          <h2 v-if="!mobile">Geography packs <small>Pick one</small></h2>
+          <div class="geo-packs" role="group" aria-label="Geography packs">
+            <button v-for="{ key, icon, description } in geographyPacks" :key="key" :data-testid="'pack-' + key"
+              :aria-pressed="draft.pack === key" @click="change({ pack: key, difficulties: key === 'nigeria' ? [] : draft.difficulties })">
+              <PackArt v-if="mobile" :pack="key"/>
+              <component v-else :is="icon" aria-hidden="true"/>
+              <span>{{ geoPacks[key] }} <small :class="{ 'sr-only': mobile && key !== 'world' }">{{ description }}</small></span>
+              <Check v-if="draft.pack === key" class="tick" aria-hidden="true"/>
+            </button>
           </div>
-          <div v-if="draft.tags.length < 3" class="chips results">
-            <button v-for="key in matches.slice(0, limit)" :key="key" class="small" aria-pressed="false"
-              :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }}</button>
-            <button v-if="matches.length > limit" class="small lilac" data-testid="topics-more"
-              @click="limit += 12">Show more</button>
-            <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
-          </div>
-          <small class="credit">Topics from <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
-            · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></small>
         </section>
+        <SetupSheet v-if="naija" kind="packs" title="Quick packs" :mobile="mobile" :busy="busy"
+          :summary="draft.pack ? ngPacks[draft.pack] : 'No pack selected'">
+          <section class="packs">
+            <h2 v-if="!mobile">Quick packs <small>Pick a pack or choose your own categories below</small></h2>
+            <small v-else>Choosing a pack replaces your category selection.</small>
+            <div class="chips">
+              <button v-for="(name, key) in ngPacks" :key="key" class="small" :data-testid="'pack-' + key"
+                :aria-pressed="draft.pack === key" @click="change({ pack: key, categories: [] })">{{ name }}</button>
+            </div>
+          </section>
+        </SetupSheet>
+        <SetupSheet kind="rules" title="Game settings" :mobile="mobile" :busy="busy" :summary="rulesSummary">
+          <div class="rules">
+            <section>
+              <h2>Questions</h2>
+              <div class="row">
+                <button v-for="n in [5, 10, 15, 20]" :key="n" :data-testid="'count-' + n"
+                  :aria-pressed="draft.count === n" @click="change({ count: n })">{{ n }}</button>
+              </div>
+            </section>
+            <section>
+              <h2>Time per question</h2>
+              <div class="row">
+                <button v-for="s in live ? [10, 15, 30, 60] : [0, 10, 15, 30, 60]" :key="s"
+                  :data-testid="'seconds-' + s" :aria-pressed="draft.seconds === s"
+                  @click="change({ seconds: s })">{{ s ? s + 's' : 'Off' }}</button>
+              </div>
+            </section>
+            <section v-if="draft.pack !== 'nigeria'">
+              <h2>Difficulty</h2>
+              <div class="row levels">
+                <button data-testid="difficulty-mixed" :aria-pressed="!draft.difficulties.length"
+                  @click="change({ difficulties: [] })">Mixed</button>
+                <button v-for="level in ['easy', 'medium', 'hard']" :key="level" :data-testid="'difficulty-' + level"
+                  :aria-pressed="draft.difficulties.includes(level)" @click="toggle('difficulties', level)">{{ level }}</button>
+              </div>
+            </section>
+          </div>
+        </SetupSheet>
+        <SetupSheet v-if="!geography" kind="categories" title="Categories" :mobile="mobile" :busy="busy" :summary="categorySummary">
+          <section>
+            <h2 v-if="!mobile">Categories <small>Pick one or more</small></h2>
+            <small v-else>Pick one or more. {{ naija ? 'Choosing categories replaces your pack.' : '' }}</small>
+            <div class="cards">
+              <button data-testid="category-any" :aria-pressed="!draft.categories.length && !draft.pack"
+                @click="change({ categories: [], pack: undefined })"><Shuffle/> Any category</button>
+              <button v-for="(name, key) in categoryLabels" :key="key" :data-testid="'category-' + key"
+                :aria-pressed="draft.categories.includes(key)" @click="toggle('categories', key)">
+                <component :is="icons[key] || Brain"/>{{ name }}
+                <Check v-if="draft.categories.includes(key)" class="tick"/>
+              </button>
+            </div>
+          </section>
+        </SetupSheet>
+        <SetupSheet v-if="!naija && !geography" kind="topics" title="Topics" :mobile="mobile" :busy="busy"
+          :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
+          <section class="topics">
+            <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
+            <label v-if="draft.tags.length < 3">
+              <Search/>
+              <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
+                placeholder="Search topics" @keydown.esc="if (search) { $event.preventDefault(); search = '' }">
+            </label>
+            <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
+              <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
+                :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
+            </div>
+            <div v-if="draft.tags.length < 3" class="chips results">
+              <button v-for="key in matches.slice(0, limit)" :key="key" class="small" aria-pressed="false"
+                :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }}</button>
+              <button v-if="matches.length > limit" class="small lilac" data-testid="topics-more"
+                @click="limit += 12">Show more</button>
+              <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
+            </div>
+            <small class="credit">Topics from <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
+              · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></small>
+          </section>
+        </SetupSheet>
       </fieldset>
       <p v-if="notice" class="notice" data-testid="setup-notice" role="alert">{{ notice }}</p>
       <div class="actions">
@@ -198,9 +252,17 @@ h2 small { font: 600 .82rem 'DM Sans Variable', sans-serif; letter-spacing: norm
 .editions, .packs, .topics { grid-column: 1 / -1 }
 .editions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.4rem }
 .editions h2 { margin: 0 }
-.editions .row { flex: 1; max-width: 22rem }
-.editions button { min-width: 6rem }
-.editions button:last-child[aria-pressed=true], .packs button[aria-pressed=true] { background: var(--mint) }
+.editions .row { flex: 1 1 19rem; max-width: 26rem }
+.editions button { min-width: 0; padding-inline: .4rem; gap: .35rem; white-space: nowrap }
+.editions button:last-child { flex-grow: 1.45 }
+.editions button svg { width: 18px; height: 18px }
+.editions button[data-testid=edition-ng][aria-pressed=true], .packs button[aria-pressed=true] { background: var(--mint) }
+.geography .rules { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr)) }
+.geography .levels button { flex-basis: auto; white-space: nowrap }
+.geo-packs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .6rem }
+.geo-packs button { position: relative; flex-direction: column; justify-content: flex-start;
+  gap: .45rem; text-align: center; padding: .75rem .45rem; font-size: .9rem; border-radius: 12px; line-height: 1.2 }
+.geo-packs small { display: block; margin-top: .25rem; font-size: .78rem; font-weight: 600 }
 .flag { width: 24px; height: 16px; border-radius: 3px; border: 1.5px solid var(--ink);
   background: linear-gradient(to right, #008751 33%, white 33% 67%, #008751 67%) }
 label { display: block; position: relative }
@@ -214,12 +276,73 @@ input { padding: .55rem 1rem .55rem 2.8rem }
 .actions button { min-width: 12rem }
 button:disabled { opacity: .65 }
 @media(max-width: 850px) {
-  .setup { max-width: 600px }
-  fieldset { grid-template-columns: minmax(0, 1fr) }
-  .actions button { width: 100% }
+  .setup { width: min(92%, 540px); margin: 0 auto; padding: 9px 0 max(20px, env(safe-area-inset-bottom)) }
+  .strip { margin-bottom: 10px }
+  .strip .brand { font-size: 23px; letter-spacing: -.06em }
+  .strip button { gap: 5px; font-size: 13px; min-height: 44px }
+  .strip button svg { width: 17px }
+  .panel { padding: 16px; border-width: 2px; border-radius: 22px; box-shadow: 3px 4px var(--ink) }
+  h1 { font-size: 27px }
+  fieldset { grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 14px 0 }
+  .editions .row {
+    max-width: none; background: var(--paper); border: 2px solid; border-radius: 15px;
+    display: grid; grid-template-columns: 1fr .91fr 1.34fr; padding: 3px; gap: 2px;
+  }
+  .editions button {
+    background: transparent; box-shadow: none; border: 2px solid transparent; border-radius: 10px;
+    padding: 0; min-height: 42px; font-size: 13px; gap: 5px;
+  }
+  .editions button:enabled:hover, .editions button:enabled:active { box-shadow: none; transform: none }
+  .editions button[aria-pressed=true] { border-color: var(--ink); background: var(--lilac) }
+  .flag { width: 17px; height: 12px }
+  .geo-packs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px }
+  .geo-packs button, .actions button, .rules .row button, .cards button {
+    border-width: 2px; box-shadow: 2px 3px var(--ink);
+  }
+  .geo-packs button {
+    min-width: 0; justify-content: center; gap: 4px; padding: 6px 3px;
+    min-height: clamp(76px, 13svh, 108px); font-size: 14px; border-radius: 15px;
+  }
+  .geo-packs button[aria-pressed=true] { background: var(--lilac) }
+  .geo-packs .pack-art { width: clamp(42px, 7.6svh, 59px) }
+  .geo-packs .tick {
+    width: 20px; height: 20px; top: 7px; right: 7px; padding: 3px; border-radius: 50%;
+    background: var(--ink); color: var(--mint); stroke-width: 3;
+  }
+  .geo-packs button:first-child {
+    grid-column: 1 / -1; flex-direction: row; justify-content: start; text-align: left;
+    min-height: clamp(82px, 14.5svh, 116px); padding: 8px 22px 8px 12px; gap: 12px;
+    font: 800 20px/1.04 var(--display); letter-spacing: -.035em;
+  }
+  .geo-packs button:first-child .pack-art { width: clamp(56px, 10svh, 74px) }
+  .geo-packs small { font: 600 12px/1.3 'DM Sans Variable', sans-serif; letter-spacing: normal }
+  .actions {
+    position: sticky; bottom: 0; z-index: 1; margin: 0 -6px -10px; padding: 0 6px 10px;
+    background: #fffefa; gap: 10px;
+  }
+  .actions button { width: 100%; min-width: 0; min-height: 52px; padding: .55rem; font: 800 18px var(--display) }
+  .actions svg { width: 21px }
+  .rules { gap: 18px }
+  .rules h2 { margin-bottom: 8px; font: 800 15px 'DM Sans Variable', sans-serif; letter-spacing: normal }
+  .rules .row { gap: 7px }
+  .rules button { min-height: 44px; font-size: 13px; padding: 0 1px }
+  .rules .levels button { flex-basis: auto }
+  .rules button[aria-pressed=true] { background: #ffda46; box-shadow: inset 0 0 0 1px var(--ink) }
+  .cards { margin-top: .8rem }
+  .chips button { min-height: 44px }
+  .results { max-height: none; overflow: visible }
 }
-@media(max-width: 480px) {
-  .cards, .levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .row button { font-size: .82rem }
+@media(max-width: 420px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media(max-width: 365px), (max-width: 850px) and (max-height: 715px) {
+  .setup { width: 94%; padding-top: 4px }
+  .strip { margin-bottom: 5px }
+  .panel { padding: 12px }
+  h1 { font-size: 24px }
+  fieldset { margin: 11px 0; gap: 11px }
+  .geo-packs button { font-size: 13px }
+  .geo-packs button:first-child .pack-art { width: 55px }
+  .editions button, .rules button { font-size: 12px }
 }
 </style>

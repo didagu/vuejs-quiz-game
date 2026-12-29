@@ -2,7 +2,7 @@ import { ref, shallowRef } from 'vue'
 import { mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
 import { deck } from '../shared/questions.ts'
-import { defaultSettings, isFiltered, type QuizSettings } from '../shared/settings.ts'
+import { defaultSettings, geoPacks, isFiltered, type QuizSettings } from '../shared/settings.ts'
 import { quizDeckSource } from '../shared/telemetry.ts'
 import { trackQuizAttempt } from './telemetry.ts'
 
@@ -10,9 +10,13 @@ function isCard(value: unknown, settings: QuizSettings): value is Card {
   if (!value || typeof value !== 'object') return false
   const card = value as Partial<Card>
   const hasText = (text: unknown) => typeof text === 'string' && text.trim().length > 0
-  const sourceMatches = settings.edition === 'ng'
-    ? card.source === 'naija' && typeof card.reference === 'string' && card.reference.startsWith('https://')
-    : card.source === 'trivia'
+  const source = settings.edition === 'ng' ? 'naija' : settings.edition === 'geo' ? 'geography' : 'trivia'
+  const sourceMatches = card.source === source && (source === 'trivia' ||
+    typeof card.reference === 'string' && card.reference.startsWith('https://'))
+  const needsFlag = source === 'geography' && card.category === geoPacks.flags
+  if (needsFlag) {
+    if (typeof card.flag !== 'string' || !/^[a-z]{2}$/.test(card.flag)) return false
+  } else if (card.flag !== undefined) return false
   return sourceMatches && hasText(card.category) && hasText(card.prompt) &&
     hasText(card.explanation) && Array.isArray(card.options) && card.options.length === 4 &&
     card.options.every(hasText) && new Set(card.options).size === 4 &&
@@ -168,9 +172,9 @@ export class Solo {
   }
 
   private showQuestion(): void {
-    const { category, prompt, options, source } = this.cards[this.state.round - 1]
+    const { category, prompt, options, source, flag } = this.cards[this.state.round - 1]
     this.state.roundId = `solo-${this.state.round}`
-    this.state.question = { category, prompt, options, source }
+    this.state.question = { category, prompt, options, source, flag }
     this.state.now = this.clock()
     this.state.deadline = this.state.duration ? this.state.now + this.state.duration : 0
     this.state.choice = null

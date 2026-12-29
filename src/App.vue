@@ -54,6 +54,11 @@ const timeLeft = computed(() => solo.value ? soloRemaining.value : remaining.val
 const soloKey = 'quizbolt-custom-solo'
 const setup = ref<QuizSettings>()
 const custom = ref<QuizSettings>()
+const compact = window.matchMedia('(max-width: 850px)')
+const mobile = ref(compact.matches)
+function updateLayout() { mobile.value = compact.matches }
+compact.addEventListener('change', updateLayout)
+onScopeDispose(() => compact.removeEventListener('change', updateLayout))
 
 function openSetup() {
   error.value = ''
@@ -118,10 +123,10 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
 </script>
 
 <template>
-  <QuizHeader v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="home"/>
+  <QuizHeader v-if="!setup || !mobile" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="home"/>
   <p v-if="error && !setup" role="alert" class="notice">{{ error }}</p>
   <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
-  <QuizSetup v-if="setup" :initial="setup" :live="!!room" :busy="!!pending || busy || offline"
+  <QuizSetup v-if="setup" :initial="setup" :live="!!room" :mobile="mobile" :busy="!!pending || busy || offline"
     :notice="room ? error : notice" :available="offer?.cards.length"
     @cancel="closeSetup" @submit="applySettings" @accept="acceptSolo(); setup=undefined"
     @changed="clearOffer(); error=''"/>
@@ -133,10 +138,10 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
     </div>
     <section v-if="!mode" class="panel menu">
       <h1 tabindex="-1">Pick a mode</h1>
-      <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Global or Naija · 2–12 players</small></span><ArrowRight/></button>
+      <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Global, Naija or Geography · 2–12 players</small></span><ArrowRight/></button>
       <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
       <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
-      <button class="action" data-testid="custom-solo" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Global or Naija · Choose your quiz settings</small></span><ArrowRight/></button>
+      <button class="action" data-testid="custom-solo" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
     </section>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
@@ -167,8 +172,8 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
       </div>
       <QuizRound v-else :key="game.roundId" :game="game" :solo="!!solo" :time-left="timeLeft"
         :disabled="busy || offline" @answer="solo ? solo.answer($event) : answer($event)" @next="solo?.next()"/>
-      <p v-if="room?.phase === 'lobby' && room.host === room.me && room.settings?.edition !== 'ng'" class="center">
-        Choose Naija in Customize quiz to play Nigerian trivia.
+      <p v-if="room?.phase === 'lobby' && room.host === room.me && (room.settings?.edition ?? 'global') === 'global'" class="center">
+        Open Customize quiz for Naija trivia or Geography packs.
       </p>
       <RoomControls v-if="room && (room.phase === 'lobby' || room.phase === 'finished')"
         :room="room" :online-count="onlineCount" :disabled="busy || offline"
