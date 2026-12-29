@@ -518,7 +518,7 @@ test('short filtered rematches require confirmation and keep completed results u
 })
 
 test('Naija works with the external provider disabled, keeps live answers private and honours host filters', async t => {
-  const { questions } = await import('../server/naija.ts')
+  const { questions } = await import('./naija-source.ts')
   const { modeFor } = await import('../server/mode.ts')
   const { ngPacks } = await import('../shared/settings.ts')
   const connect = await fixture(t, { REVEAL_MS: '200' })

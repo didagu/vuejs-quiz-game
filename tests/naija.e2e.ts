@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { chromium, devices, type Page } from 'playwright'
 import type { State, ServerMessage } from '../shared/protocol.ts'
 import { promptKey } from '../shared/sample.ts'
+import { questions } from './naija-source.ts'
 import { ngPacks } from '../shared/settings.ts'
 
 const url = process.env.DEMO_URL ?? 'http://127.0.0.1:5173'
 const output = 'evidence/naija'
 const viewport = { width: 1440, height: 1000 }
 const errors: string[] = []
-type Row = { prompt: string; answer: string; source: string; pack: string }
-const rows: Row[] = JSON.parse(await readFile(new URL('../content/ng/music.json', import.meta.url), 'utf8'))
-const music = new Map(rows.filter(row => row.pack === 'music').map(row => [row.prompt, row]))
+const music = new Map(questions.filter(row => row.pack === 'music').map(row => [row.prompt, row]))
 
 async function capture(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready.then(() => window.scrollTo(0, 0)))
