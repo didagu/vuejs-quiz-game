@@ -1,12 +1,13 @@
 import { parseSettings, type QuizSettings } from '../shared/settings.ts'
 import { QuizRoom } from './game.ts'
 import { receiveSoloTelemetry } from './telemetry.ts'
+import { checkLimit, type RequestLimits } from './limits.ts'
 
 import { getCards, type BankEnv } from './bank.ts'
 export { QuestionBank } from './bank.ts'
 export { QuizRoom }
 
-interface Env extends BankEnv {
+interface Env extends BankEnv, RequestLimits {
   ROOMS: DurableObjectNamespace<QuizRoom>
 }
 
@@ -17,10 +18,15 @@ function newCode() {
 }
 
 export default {
-  fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env) {
     const url = new URL(request.url)
-    if (url.pathname === '/api/telemetry') return receiveSoloTelemetry(request, url.origin)
+    if (url.pathname === '/api/telemetry') {
+      const limited = await checkLimit(request, env, 'telemetry')
+      return limited ?? receiveSoloTelemetry(request, url.origin)
+    }
     if (url.pathname === '/api/solo' && request.method === 'GET') {
+      const limited = await checkLimit(request, env, 'solo')
+      if (limited) return limited
       const raw = url.searchParams.get('settings')
       let settings: QuizSettings | undefined
       if (raw !== null) {
@@ -44,6 +50,8 @@ export default {
     if (origin && origin !== url.origin) return new Response('Origin mismatch', { status: 403 })
 
     const creating = route[1] === 'new'
+    const limited = await checkLimit(request, env, creating ? 'create' : 'connect')
+    if (limited) return limited
     const code = creating ? newCode() : route[1]
     const headers = new Headers(request.headers)
     headers.set('X-Quiz-Code', code)
