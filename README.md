@@ -27,9 +27,25 @@ Pick any combination of difficulties, categories and up to three topics. Each qu
 
 The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
 
-## Questions and licensing
+## Naija Edition
 
-QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license on each imported card. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to use only the original decks.
+Select **Custom solo** or **Customize quiz** in a room, then choose **Naija**. Pick one of five packs or combine categories. The timer, length and difficulty controls work in both editions. Switching editions clears incompatible categories, topics and packs. Quick Play still uses Global.
+
+| Pack | What to expect |
+| --- | --- |
+| How Nigerian Are You? | A mix across the full Nigerian catalogue |
+| Area Boy or Ajebutter? | Pidgin and slang in everyday situations |
+| Born in the 90s | Throwback games, TV, music and sporting moments |
+| Sabi Your Music? | Artists, releases, credits and awards |
+| Japa Chronicles | Moving abroad, travel and diaspora life |
+
+The Worker includes 3,000 questions. Naija games need a connection to QuizBolt but never call the external trivia service. They still work with `TRIVIA_URL=off`. Each prompt belongs to one mode to keep live answer keys out of the solo endpoint. The repository itself is public. A specific filter may have fewer questions available in one mode. The game offers a shorter quiz when necessary.
+
+Every answer reveal includes a source. See the research notes for [everyday culture](content/ng/culture.md), [music](content/ng/music.md), [film and sport](content/ng/screen.md) and [places, books and institutions](content/ng/knowledge.md). Some records rely on a single secondary source. Recipes, expressions and childhood games can vary by region and household.
+
+## Global questions and licensing
+
+QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license on each imported card. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to disable the external provider for Global games.
 
 The searchable topic list uses English names and slugs from [The Trivia API tag registry](https://the-trivia-api.com/v2/tag-registry) under the same license. The local snapshot in `shared/topics.json` omits the ten separate category tags. New provider topics require a snapshot update.
 
@@ -46,7 +62,10 @@ npm test
 npm run deploy:check
 # With the local game running in another terminal
 DEMO_CHROME_CHANNEL=chrome npm run demo
+DEMO_CHROME_CHANNEL=chrome npm run test:naija
 ```
+
+The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and reveal-only citations. It saves screenshots under `evidence/naija`.
 
 The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 

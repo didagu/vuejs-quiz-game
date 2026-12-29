@@ -12,6 +12,7 @@
     "build": "vue-tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
     "start": "wrangler dev --local --port 5173",
     "test": "vite build && tsx --test tests/*.test.ts",
+    "test:naija": "tsx tests/naija.e2e.ts",
     "demo": "tsx tests/demo.ts",
     "deploy:check": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy"
