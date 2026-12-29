@@ -113,7 +113,24 @@ async function verify(page: Page, touchPan: boolean) {
   assert.equal(await scroll(), 12)
   assert.ok(await help.evaluate(button => document.activeElement === button))
 
-  await page.getByTestId('settings').click()
+  const settings = page.getByTestId('settings')
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await settings.press('Enter')
+    if (width === 320) await sheetBox(page, modal)
+    else await assertCentered(page, modal)
+    const timer = modal.getByTestId('solo-timer')
+    await timer.check()
+    await modal.getByRole('button', { name: 'Close settings' }).click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.ok(await settings.evaluate(button => document.activeElement === button))
+    await settings.click()
+    assert.ok(await timer.isChecked())
+    await timer.uncheck()
+    await modal.getByTestId('done').click()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await settings.click()
   await sheetBox(page, modal)
   // A cancel guard (e.g. saving room settings) must also veto backdrop taps.
   await modal.evaluate(dialog => dialog.addEventListener('cancel', event => event.preventDefault(), { once: true }))
