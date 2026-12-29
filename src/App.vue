@@ -19,8 +19,11 @@ const code = ref('')
 
 const { solo, pending, startSolo, cancelSolo, acceptSolo, clearOffer, notice, offer } = useSolo()
 onScopeDispose(cancelSolo)
-const timed = ref(localStorage.getItem('quizbolt-solo-timed') === 'true')
-watch(timed, value => localStorage.setItem('quizbolt-solo-timed', String(value)))
+const timed = ref(false)
+try { timed.value = localStorage.getItem('quizbolt-solo-timed') === 'true' } catch { /* Optional preference. */ }
+watch(timed, value => {
+  try { localStorage.setItem('quizbolt-solo-timed', String(value)) } catch { /* Keep the in-memory preference. */ }
+})
 
 const game = computed(() => solo.value?.state ?? room.value)
 const me = computed(() => game.value?.players.find(p => p.id === game.value?.me))
@@ -74,7 +77,7 @@ function closeSetup() {
 
 async function applySettings(settings: QuizSettings) {
   if (room.value) {
-    configure(settings)
+    configure(settings, () => { setup.value = undefined })
     return
   }
   custom.value = settings
@@ -90,11 +93,10 @@ function replaySolo() {
   return applySettings(custom.value)
 }
 
-watch(busy, waiting => {
-  if (!waiting && room.value && setup.value && !error.value && !offline.value) setup.value = undefined
-})
 watch(room, state => {
-  if (state && (state.host !== state.me || !['lobby', 'finished'].includes(state.phase))) setup.value = undefined
+  if (!state || state.host !== state.me || !['lobby', 'finished'].includes(state.phase)) {
+    setup.value = undefined
+  }
 })
 
 function home() {
