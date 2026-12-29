@@ -111,7 +111,22 @@ For deployment, configure a GitHub environment named `production` restricted to 
 
 For a manual release, verify Workers Free and the target account with the Cloudflare dashboard and `npx wrangler whoami`. Run the verification steps, then `npm run deploy` from the desired revision. A deployment can interrupt active sockets. To verify the live game, run `DEMO_URL=https://quizbolt.didagou.workers.dev DEMO_CHROME_CHANNEL=chrome npm run demo`.
 
-The site is public. Use nicknames and share the room code privately.
+The site is public. Use nicknames and share the room code privately. See [SECURITY.md](SECURITY.md) to report security concerns privately.
+
+### Traffic limits
+
+QuizBolt uses [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) before it opens rooms or loads decks. Players on a shared network may share an address. To keep a full room able to reconnect, each operation has a separate allowance per client IP and Cloudflare location.
+
+| Operation | Requests per minute |
+| --- | ---: |
+| Create a room | 12 |
+| Join or reconnect | 240 |
+| Fetch a solo deck | 60 |
+| Send a telemetry event | 240 |
+
+The Worker uses the address only as part of the rate limit key. It does not add it to room data or quiz telemetry. Requests over the limit receive HTTP 429 with a 60-second retry delay. Each connected socket also has a separate allowance of 30 messages per ten-second window. Exceeding it closes that socket.
+
+Cloudflare updates counters asynchronously. These controls reduce bursts, but each dynamic request still reaches the Worker and counts toward account usage. Monitor Workers and Durable Objects usage separately. When deploying a separate copy to the same account, use distinct rate limit namespace IDs in `wrangler.jsonc` to keep counters independent.
 
 ### Free quota estimate
 
