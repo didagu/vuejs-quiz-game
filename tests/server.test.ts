@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { unstable_dev } from 'wrangler'
 import type { Command, ServerMessage as Message, Reply, State } from '../shared/protocol.ts'
@@ -53,12 +53,16 @@ async function fixture(t: TestContext, vars: Record<string, string> = {}) {
       })
     }
 
-    function send(command: Command): Promise<Reply> {
-      const ack = receive('ack', message => {
+    function ackWhen(predicate: (reply: Reply) => boolean): Promise<Reply> {
+      return receive('ack', message => {
         if (message.type !== 'ack') return
         const { type, ...reply } = message
-        return reply
+        if (predicate(reply)) return reply
       })
+    }
+
+    function send(command: Command): Promise<Reply> {
+      const ack = ackWhen(() => true)
       socket.send(JSON.stringify(command))
       return ack
     }
@@ -70,7 +74,7 @@ async function fixture(t: TestContext, vars: Record<string, string> = {}) {
       })
     }
 
-    return { socket, closed, send, stateWhen }
+    return { socket, closed, send, ackWhen, stateWhen }
   }
 }
 
@@ -257,6 +261,85 @@ async function provider(t: TestContext, respond: RequestListener) {
   assert(address && typeof address !== 'string')
   return `http://127.0.0.1:${address.port}/v2/questions`
 }
+
+async function delayedProvider(t: TestContext) {
+  const events = new EventEmitter()
+  let released = false
+  const url = await provider(t, async (_, response) => {
+    if (!released) {
+      const release = once(events, 'release')
+      events.emit('entered')
+      await release
+    }
+    response.writeHead(429).end()
+  })
+  function release() {
+    released = true
+    events.emit('release')
+  }
+  t.after(release)
+  return { url, events, release }
+}
+
+test('a guest can leave while a deck loads and the pending start rechecks the player count', async t => {
+  const loading = await delayedProvider(t)
+  const connect = await fixture(t, { TRIVIA_URL: loading.url })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  await host.stateWhen(state => state.players.length === 2)
+
+  const entered = once(loading.events, 'entered', { signal: AbortSignal.timeout(5_000) })
+  const start = host.send({ type: 'start' })
+  await entered
+  try {
+    assert.deepEqual(await guest.send({ type: 'leave' }), {})
+    const waiting = await host.stateWhen(state => state.players.length === 1)
+    assert.equal(waiting.phase, 'lobby')
+  } finally {
+    loading.release()
+  }
+  assert.match((await start).error ?? '', /two online/)
+  const replacement = await connect(session.code)
+  assert((await replacement.send({ type: 'join', name: 'Guest' })).session)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  await replacement.stateWhen(state => state.phase === 'question')
+})
+
+test('a start submitted during configuration cannot consume the pending deck', async t => {
+  const loading = await delayedProvider(t)
+  const connect = await fixture(t, { TRIVIA_URL: loading.url })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  const settings = { count: 20, seconds: 30, categories: [], difficulties: [], tags: [] }
+  const entered = once(loading.events, 'entered', { signal: AbortSignal.timeout(5_000) })
+  const configured = host.ackWhen(reply => !reply.error)
+  host.socket.send(JSON.stringify({ type: 'configure', settings }))
+  await entered
+  const duplicate = host.ackWhen(reply => !!reply.error?.includes('already being prepared'))
+  try {
+    host.socket.send(JSON.stringify({ type: 'start' }))
+    // The next command on the same socket marks delivery of the overlapping start.
+    const marker = host.ackWhen(reply => !!reply.error?.includes('question is closed'))
+    host.socket.send(JSON.stringify({ type: 'answer', roundId: '', choice: 0 }))
+    await marker
+  } finally {
+    loading.release()
+  }
+  assert.deepEqual(await configured, {})
+  await duplicate
+  const preview = await guest.stateWhen(state => state.available === 12)
+  assert.equal(preview.phase, 'lobby')
+  assert.deepEqual(preview.settings, settings)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const playing = await guest.stateWhen(state => state.phase === 'question')
+  assert.equal(playing.total, 12)
+})
 
 test('live API rounds share one deck, restore locked answers and score on the server', async t => {
   let requests = 0
