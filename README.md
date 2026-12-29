@@ -16,8 +16,18 @@ npm run dev
 Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its six-character code and a different name, then start. Refresh a tab after answering to try seat recovery. Rebuild after editing the Vue client. For an alternate port, run `npm run build` and then `npx wrangler dev --local --port 5198`.
 
 - **Live** gives everyone 15 seconds. A correct answer earns 100 points regardless of speed. After everyone online answers or time runs out, a purple bar counts down four seconds to the next question or results. Ties share the win.
-- **Solo** has 24 original questions to draw from. Enable the optional 15-second timer in Settings. After an answer or timeout, read the explanation and continue with Next. Solo opens no room socket.
+- **Solo** draws ten questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
 - **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
+
+## Questions and licensing
+
+QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license on each imported card. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to use only the original decks.
+
+One SQLite Durable Object shares a batch of up to 50 validated cards across rooms and solo starts. It refreshes on demand at most once per minute. If the provider times out, rejects a request or returns no usable cards, the last good batch remains usable for up to 24 hours from retrieval. No player data goes to the provider. No API keys or background jobs are required.
+
+A normalized prompt always maps to the same mode. This splits the catalog roughly in half and keeps live keys out of `GET /api/solo`. The room stores the shuffled match before play and reveals each answer after the round closes. The bank is contacted once per game start, never for individual answers or reconnects. Each solo start also uses one dynamic Worker request. The bank writes once per refresh attempt. These operations count toward the existing free quotas.
+
+Each room and solo page remembers the last 50 selected prompts. Unseen local cards fill gaps before any repeats. There are 24 original solo and 12 original live cards. Reloading a solo page or creating a new room starts fresh history. Provider outages still allow full games when the QuizBolt app and room service are available.
 
 ## Verification
 

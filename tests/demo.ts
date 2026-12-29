@@ -7,7 +7,7 @@ import { deck } from '../shared/questions.ts'
 
 const url = process.env.DEMO_URL ?? 'http://127.0.0.1:5173'
 const questions = [...deck(24), ...liveDeck(12)]
-const output = 'evidence'
+const output = process.env.DEMO_OUTPUT ?? 'evidence'
 const desktopViewport = { width: 1440, height: 1000 }
 const hostName = 'Maya'
 const guestName = 'Theo'
@@ -44,9 +44,13 @@ async function question(page: Page, expected?: string) {
   }
   const text = (await page.getByTestId('prompt').innerText()).trim()
   const card = questions.find(({ prompt }) => prompt === text)
-  assert.ok(card, `Question missing from the original deck: ${text}`)
+
   await page.getByTestId('answer').nth(3).waitFor()
-  return card
+  const options = await page.getByTestId('answer').locator('span').allTextContents()
+  const correct = card ? options.indexOf(card.options[card.correct]) : undefined
+  if (card) assert.notEqual(correct, -1)
+  else await page.locator('.credit').waitFor()
+  return { prompt: text, correct }
 }
 
 async function allDisabled(buttons: Locator) {
@@ -95,6 +99,9 @@ try {
   await host.getByTestId('leaderboard').getByText(guestName, { exact: false }).first().waitFor()
   await host.getByTestId('start').click()
 
+  let hostScore = 0
+  let guestScore = 0
+  let liveApi = 0
   for (let round = 1; round <= 5; round++) {
     const [hostState, guestState] = await Promise.all([
       waitFor(() => hostSocket.states.find((state) => state.phase === 'question' && state.round === round), `host round ${round}`),
@@ -135,14 +142,15 @@ try {
       await host.getByTestId('alone').waitFor({ state: 'hidden' })
     }
 
-    const correctOption = hostCard.options[hostCard.correct]
-    const correctIndex = hostState.question?.options.indexOf(correctOption)
-    await host.getByTestId('answer').filter({ hasText: correctOption }).click()
-    await waitFor(() => hostSocket.states.find((state) => state.round === round && state.choice === correctIndex), 'accepted host answer')
+    // Provider answers remain private until the server reveals them.
+    if (hostState.question?.source === 'trivia') liveApi++
+    assert.equal(hostState.correct, undefined)
+    const hostChoice = hostCard.correct ?? 0
+    const guestChoice = (hostChoice + 1) % 4
+    await host.getByTestId('answer').nth(hostChoice).click()
+    await waitFor(() => hostSocket.states.find((state) => state.round === round && state.choice === hostChoice), 'accepted host answer')
     await allDisabled(host.getByTestId('answer'))
-
-    const guestChoice = guestCard.options[(guestCard.correct + 1) % guestCard.options.length]
-    await guest.getByTestId('answer').filter({ hasText: guestChoice }).click()
+    await guest.getByTestId('answer').nth(guestChoice).click()
     const [hostReveal, guestReveal] = await Promise.all([
       waitFor(() => hostSocket.states.find((state) => state.phase === 'reveal' && state.round === round), `host reveal ${round}`),
       waitFor(() => guestSocket.states.find((state) => state.phase === 'reveal' && state.round === round), `guest reveal ${round}`),
@@ -164,8 +172,13 @@ try {
       await host.screenshot({ path: `${output}/compact.png` })
     }
     assert.deepEqual(hostReveal.players, guestReveal.players)
-    assert.ok(hostReveal.players.some((player) => player.name === hostName && player.score > 0))
-    assert.ok(hostReveal.players.some((player) => player.name === guestName && player.score === 0))
+    assert.equal(hostReveal.correct, guestReveal.correct)
+    assert.ok(hostReveal.correct !== undefined)
+    if (hostCard.correct !== undefined) assert.equal(hostReveal.correct, hostCard.correct)
+    if (hostReveal.correct === hostChoice) hostScore += 100
+    if (hostReveal.correct === guestChoice) guestScore += 100
+    assert.ok(hostReveal.players.some((player) => player.name === hostName && player.score === hostScore))
+    assert.ok(hostReveal.players.some((player) => player.name === guestName && player.score === guestScore))
   }
 
   await Promise.all([host.getByTestId('finished').waitFor(), guest.getByTestId('finished').waitFor()])
@@ -192,22 +205,28 @@ try {
   await solo.goto(url)
   await solo.getByTestId('solo').focus()
   await solo.keyboard.press('Enter')
+  let soloScore = 0
+  let soloApi = 0
   const seen = new Set<string>()
   for (let round = 1; round <= 10; round++) {
     const card = await question(solo)
     assert.ok(!seen.has(card.prompt), 'Solo repeated a question')
     seen.add(card.prompt)
-    const option = card.options[round <= 8 ? card.correct : (card.correct + 1) % card.options.length]
-    const target = solo.getByTestId('answer').filter({ hasText: option })
+    if (card.correct === undefined) soloApi++
+    const choice = card.correct === undefined ? 0 : round <= 8 ? card.correct : (card.correct + 1) % 4
+    const target = solo.getByTestId('answer').nth(choice)
     await target.focus()
     await solo.keyboard.press('Space')
     await allDisabled(solo.getByTestId('answer'))
+    const right = await target.evaluate(button => button.classList.contains('mint'))
+    if (card.correct !== undefined) assert.equal(right, choice === card.correct)
+    if (right) soloScore += 100
     await solo.keyboard.press('Tab')
     assert.ok(await solo.getByTestId('next').evaluate(button => button === document.activeElement))
     await solo.keyboard.press('Enter')
   }
   await solo.getByTestId('finished').waitFor()
-  assert.equal((await solo.getByTestId('score').innerText()).trim(), '800')
+  assert.equal((await solo.getByTestId('score').innerText()).trim(), String(soloScore))
   await solo.getByTestId('restart').click()
   await question(solo)
   assert.equal((await solo.getByTestId('score').innerText()).trim(), '0')
@@ -234,8 +253,8 @@ try {
 
   console.log(JSON.stringify({
     transport: 'websocket',
-    multiplayer: { rounds: 5, hostScore: result.score, guestScore: 0, offlineRecovery: true, reloadRecovery: true },
-    solo: { rounds: 10, score: 800, restart: true, timedExpiry: true, timedReset: true },
+    multiplayer: { rounds: 5, hostScore: result.score, guestScore, liveApi, offlineRecovery: true, reloadRecovery: true },
+    solo: { rounds: 10, score: soloScore, soloApi, restart: true, timedExpiry: true, timedReset: true },
     screenshots: ['home.png', 'match.png', 'mobile.png', 'compact.png', 'alone.png'].map((file) => `${output}/${file}`),
   }, null, 2))
 } finally {
