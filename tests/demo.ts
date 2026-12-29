@@ -57,18 +57,8 @@ async function allDisabled(buttons: Locator) {
   for (const button of await buttons.all()) assert.equal(await button.isDisabled(), true)
 }
 
-const browser = await chromium.launch(
-  process.env.DEMO_CHROME_CHANNEL ? { channel: process.env.DEMO_CHROME_CHANNEL } : {},
-)
-try {
-  await mkdir(output, { recursive: true })
-  const desktop = await browser.newContext({ viewport: desktopViewport, reducedMotion: 'reduce' })
-  const mobile = await browser.newContext({ ...devices['Pixel 7'], reducedMotion: 'reduce' })
-  const host = await desktop.newPage()
-  const guest = await mobile.newPage()
-  const hostSocket = observeSocket(host)
-  const guestSocket = observeSocket(guest)
-  await guest.addInitScript(() => {
+async function enableNetworkDrop(page: Page) {
+  await page.addInitScript(() => {
     const sockets = new Set<WebSocket>()
     window.WebSocket = new Proxy(window.WebSocket, {
       construct(target, args): WebSocket {
@@ -82,6 +72,27 @@ try {
       for (const socket of sockets) socket.close()
     })
   })
+}
+
+async function dropNetwork(page: Page) {
+  await page.context().setOffline(true)
+  // Chromium's offline emulation can leave existing WebSockets open.
+  await page.evaluate(() => window.dispatchEvent(new Event('demo-network-drop')))
+  await page.getByTestId('offline').waitFor({ timeout: 5_000 })
+}
+
+const browser = await chromium.launch(
+  process.env.DEMO_CHROME_CHANNEL ? { channel: process.env.DEMO_CHROME_CHANNEL } : {},
+)
+try {
+  await mkdir(output, { recursive: true })
+  const desktop = await browser.newContext({ viewport: desktopViewport, reducedMotion: 'reduce' })
+  const mobile = await browser.newContext({ ...devices['Pixel 7'], reducedMotion: 'reduce' })
+  const host = await desktop.newPage()
+  const guest = await mobile.newPage()
+  const hostSocket = observeSocket(host)
+  const guestSocket = observeSocket(guest)
+  await Promise.all([enableNetworkDrop(host), enableNetworkDrop(guest)])
   await Promise.all([host.goto(url), guest.goto(url)])
   await host.getByTestId('create').waitFor()
   await host.screenshot({ path: `${output}/home.png`, fullPage: true })
@@ -91,6 +102,27 @@ try {
   await host.getByTestId('submit').click()
   const code = (await host.getByTestId('room-code').innerText()).trim()
   assert.match(code, /^[A-Z0-9]{4,8}$/)
+
+  await host.getByTestId('custom-live').click()
+  const topic = host.getByTestId('topic-animal:dinosaurs')
+  await topic.focus()
+  await host.keyboard.press('Enter')
+  assert.equal(await topic.getAttribute('aria-pressed'), 'true')
+  assert.ok(await topic.evaluate(button => button === document.activeElement))
+  await host.keyboard.press('Enter')
+  assert.equal(await topic.getAttribute('aria-pressed'), 'false')
+  assert.ok(await host.getByTestId('topic-search').evaluate(input => input === document.activeElement))
+
+  const unsavedCount = host.getByTestId('count-10')
+  await unsavedCount.click()
+  const hostStateOffset = hostSocket.states.length
+  await dropNetwork(host)
+  await desktop.setOffline(false)
+  await waitFor(() => hostSocket.states.slice(hostStateOffset).find(state => state.host === state.me), 'host lobby recovery')
+  await host.getByTestId('offline').waitFor({ state: 'hidden' })
+  assert.equal(await unsavedCount.getAttribute('aria-pressed'), 'true')
+  await host.getByTestId('setup-cancel').click()
+  assert.match(await host.getByTestId('room-settings').innerText(), /^Global · 5 questions/)
 
   await guest.getByTestId('join').click()
   await guest.getByTestId('name').fill(guestName)
@@ -122,10 +154,7 @@ try {
 
     if (round === 1) {
       const guestConnections = guestSocket.urls.length
-      await mobile.setOffline(true)
-      // Chromium's offline emulation blocks new sockets but can leave existing ones open.
-      await guest.evaluate(() => window.dispatchEvent(new Event('demo-network-drop')))
-      await guest.getByTestId('offline').waitFor({ timeout: 5_000 })
+      await dropNetwork(guest)
       await waitFor(() => hostSocket.states.find((state) => state.players.some((player) => player.name === guestName && !player.online)), 'guest marked offline', 5_000)
       await host.getByTestId('alone').waitFor({ timeout: 5_000 })
       await host.screenshot({ path: `${output}/alone.png` })
@@ -199,6 +228,16 @@ try {
       return ['ws:', 'wss:'].includes(endpoint.protocol) && /^\/ws\/(new|[A-Z0-9]{6})$/.test(endpoint.pathname)
     }))
   }
+
+  // Opening the room in a second tab copies its session and moves the host seat.
+  await host.getByTestId('custom-live').click()
+  const newTab = desktop.waitForEvent('page')
+  await host.evaluate(() => { window.open(location.href, '_blank') })
+  const replacement = await newTab
+  await replacement.getByTestId('custom-live').waitFor()
+  await host.getByText('Your seat moved to another tab.').waitFor()
+  assert.equal(await host.getByTestId('quiz-setup').count(), 0)
+  await replacement.close()
 
   const solo = await browser.newPage({ reducedMotion: 'reduce' })
   const soloSocket = observeSocket(solo)

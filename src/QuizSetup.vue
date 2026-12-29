@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import {
   ArrowLeft, ArrowRight, BookOpen, Brain, Check, Clapperboard, FlaskConical, Globe,
   GraduationCap, Landmark, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
@@ -30,6 +30,8 @@ const icons: Record<string, typeof Brain> = {
   life: Users, books: BookOpen, campus: GraduationCap, places: MapPin, civic: Landmark,
 }
 const search = ref('')
+const topicSearch = useTemplateRef<HTMLInputElement>('topicSearch')
+const selectedTopics = useTemplateRef<HTMLDivElement>('selectedTopics')
 const limit = ref(12)
 watch(search, () => { limit.value = 12 })
 const suggestions = [
@@ -62,11 +64,17 @@ function reset() {
   emit('changed')
 }
 
-function toggle(field: 'categories' | 'difficulties' | 'tags', key: string) {
+async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string) {
   const values = draft.value[field]
-  const next = values.includes(key) ? values.filter(v => v !== key) : [...values, key]
+  const removing = values.includes(key)
+  const next = removing ? values.filter(v => v !== key) : [...values, key]
   change(field === 'categories' ? { categories: next, pack: undefined } : { [field]: next })
-  if (field === 'tags') search.value = ''
+  if (field !== 'tags') return
+
+  search.value = ''
+  await nextTick()
+  if (removing) topicSearch.value?.focus()
+  else selectedTopics.value?.querySelector<HTMLButtonElement>('button:last-child')?.focus()
 }
 </script>
 
@@ -140,10 +148,10 @@ function toggle(field: 'categories' | 'difficulties' | 'tags', key: string) {
           <h2>Topics <small>Optional · {{ draft.tags.length }} of 3</small></h2>
           <label v-if="draft.tags.length < 3">
             <Search/>
-            <input v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
+            <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
               placeholder="Search topics" @keydown.esc="search = ''">
           </label>
-          <div v-if="draft.tags.length" class="chips">
+          <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
             <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
               :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
           </div>

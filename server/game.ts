@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { getCards, type BankEnv } from './bank.ts'
 import { defaultSettings, isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
-import { mixDeck } from '../shared/sample.ts'
+import { mixDeck, promptKey } from '../shared/sample.ts'
 import { deck } from './questions.ts'
 import type { Card, Player, Reply, State } from '../shared/protocol.ts'
 
@@ -44,6 +44,8 @@ function allAnswered(room: Room) {
 }
 
 export class QuizRoom extends DurableObject<Timing> {
+  private preparing?: Promise<void>
+
   private questionMs(room: Room) {
     return Number(this.env.QUESTION_MS) || (room.settings ?? defaultSettings(true)).seconds * 1000
   }
@@ -208,7 +210,7 @@ export class QuizRoom extends DurableObject<Timing> {
     }
   }
 
-  webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const data = parse(raw)
     const socket: Connection = ws.deserializeAttachment()
     const ack = (reply: Reply) => {
@@ -225,50 +227,79 @@ export class QuizRoom extends DurableObject<Timing> {
     if (!room) return ack({ error: data.type === 'resume'
       ? 'This room session has expired.' : 'Room not found. Check the code and try again.' })
     const advanced = this.advance(room)
-    const finish = (reply: Reply, changed = false) => {
-      if (reply.error && !advanced && !changed) return ack(reply)
-      const saved = this.save(room)
+    const finish = (current: Room, reply: Reply, changed = advanced) => {
+      if (reply.error && !changed) return ack(reply)
+      const saved = this.save(current)
       ack(reply)
-      this.publish(room)
+      this.publish(current)
       return saved
     }
     const configuring = data.type === 'configure'
-    if (!configuring && data.type !== 'start') return finish(this.handle(room, socket, data))
+    if (!configuring && data.type !== 'start') return finish(room, this.handle(room, socket, data))
 
     const member = room.players.find(p => p.socketId === socket.id)
-    if (!member) return finish({ error: 'Join the room first.' })
-    if (room.host !== member.id) return finish({ error: 'Only the host can configure or start the game.' })
-    if (room.phase !== 'lobby' && room.phase !== 'finished') return finish({ error: 'The game is running.' })
+    if (!member) return finish(room, { error: 'Join the room first.' })
+    if (room.host !== member.id) return finish(room, { error: 'Only the host can configure or start the game.' })
+    if (room.phase !== 'lobby' && room.phase !== 'finished') return finish(room, { error: 'The game is running.' })
+    if (this.preparing) {
+      await this.preparing
+      return ack({ error: 'A quiz is already being prepared. Try again.' })
+    }
     if (!configuring && room.players.filter(p => p.online).length < 2) {
-      return finish({ error: 'At least two online players are needed.' })
+      return finish(room, { error: 'At least two online players are needed.' })
     }
     const settings = configuring ? parseSettings(data.settings, true) : room.settings ?? defaultSettings(true)
-    if (!settings) return finish({ error: 'Invalid game settings.' })
+    if (!settings) return finish(room, { error: 'Invalid game settings.' })
 
-    // Queue joins, disconnects and duplicate starts until the bounded fetch and
-    // room write complete. The first question's timer starts after the fetch.
-    return this.ctx.blockConcurrencyWhile(async () => {
-      if (configuring || !room.prepared) {
-        const remote = await getCards(this.env, 'live', settings)
-        // Previewing different filters must not consume the room's history.
-        const recent = [...room.recent ?? []]
-        const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
-        if (!cards.length) return finish({ error: 'No matching questions available. Try broader filters.' })
-        room.settings = settings
-        room.prepared = { cards, recent }
-        if (configuring) return finish({})
-        if (cards.length < settings.count) {
-          return finish({ error: `Only ${cards.length} available. Start again to play this shorter game.` }, true)
-        }
+    if (!configuring && room.prepared) {
+      this.startPrepared(room, room.prepared)
+      return finish(room, {})
+    }
+
+    if (advanced) {
+      const saved = this.save(room)
+      this.publish(room)
+      this.ctx.waitUntil(saved)
+    }
+    // Other room events can proceed while the question bank responds. Only the
+    // same host seat and socket may commit the result to the same game state.
+    this.preparing = getCards(this.env, 'live', settings).then(remote => {
+      const current = this.load(true)
+      if (!current || current.host !== member.id || ws.readyState !== WebSocket.OPEN ||
+          !current.players.some(p => p.id === member.id && p.socketId === socket.id && p.online)) {
+        return ack({ error: 'The host changed while preparing the quiz. Try again.' })
       }
-      room.cards = room.prepared.cards
-      room.recent = room.prepared.recent
-      delete room.prepared
-      room.round = 0
-      for (const player of room.players) player.score = 0
-      this.begin(room)
-      return finish({})
+      if (current.phase !== room.phase || current.roundId !== room.roundId) {
+        return ack({ error: 'The game changed while preparing the quiz. Try again.' })
+      }
+      if (!configuring && current.players.filter(p => p.online).length < 2) {
+        return ack({ error: 'At least two online players are needed.' })
+      }
+      // Previewing different filters must not consume the room's history.
+      const recent = [...(current.recent ?? current.cards.map(card => promptKey(card.prompt)))]
+      const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
+      if (!cards.length) return ack({ error: 'No matching questions available. Try broader filters.' })
+      current.settings = settings
+      current.prepared = { cards, recent }
+      if (configuring) return finish(current, {})
+      if (cards.length < settings.count) {
+        return finish(current, { error: `Only ${cards.length} available. Start again to play this shorter game.` }, true)
+      }
+      this.startPrepared(current, current.prepared)
+      return finish(current, {})
+    }).finally(() => {
+      this.preparing = undefined
     })
+    return this.preparing
+  }
+
+  private startPrepared(room: Room, prepared: NonNullable<Room['prepared']>) {
+    room.cards = prepared.cards
+    room.recent = prepared.recent
+    delete room.prepared
+    room.round = 0
+    for (const player of room.players) player.score = 0
+    this.begin(room)
   }
 
   private publish(room: Room) {

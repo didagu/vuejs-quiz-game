@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { unstable_dev } from 'wrangler'
 import { fetchCards, parseCards, providerUrl } from '../server/provider.ts'
 import { mixDeck } from '../shared/sample.ts'
@@ -137,12 +137,25 @@ test('every active filter group must match, with any selected tag sufficient', a
   assert.equal(parseCards([row], { ...filters, tags: [] }).length, 1)
 })
 
-test('solo validates settings, shares equivalent filters and reserves capacity for default games', async t => {
+test('solo validates settings and serves cached, concurrent and default games within the filtered quota', async t => {
   const requests: URL[] = []
-  const server = createServer((req, res) => {
-    requests.push(new URL(req.url!, 'http://localhost'))
+  const waiting = new Set(['music', 'science', 'history', 'film_and_tv', 'general_knowledge'])
+  const provider = new EventEmitter()
+  const started = once(provider, 'started')
+  const release = once(provider, 'release')
+  const server = createServer(async (req, res) => {
+    const request = new URL(req.url!, 'http://localhost')
+    requests.push(request)
+    const category = request.searchParams.get('categories')
+    if (category && waiting.delete(category)) {
+      if (!waiting.size) provider.emit('started')
+      await release
+    }
     res.end(JSON.stringify(Array.from({ length: 20 }, (_, index) => ({
-      ...row, tags: ['place:germany'], question: { text: 'City ' + index },
+      ...row,
+      category: category && !category.includes(',') ? category : row.category,
+      tags: ['place:germany'],
+      question: { text: 'City ' + index },
     }))))
   })
   server.listen(0, '127.0.0.1')
@@ -172,12 +185,27 @@ test('solo validates settings, shares equivalent filters and reserves capacity f
   assert.deepEqual(await (await solo(JSON.stringify(equivalent))).json(), cards)
   assert.equal(requests.length, 1)
 
-  for (const category of ['music', 'science', 'history', 'film_and_tv', 'general_knowledge', 'food_and_drink']) {
-    const response = await solo(JSON.stringify({ ...filters, categories: [category] }))
-    assert.deepEqual(await response.json(), [])
+  const categorySettings = (category: string) => JSON.stringify({ ...filters, categories: [category] })
+  const attempts = [...waiting].map(category => solo(categorySettings(category)))
+  attempts.push(solo(JSON.stringify({ ...equivalent, categories: ['music'] })))
+  const firstResponse = Promise.race(attempts)
+  try {
+    assert(Array.isArray(await Promise.race([started, firstResponse])),
+      'All five refreshes should start before any of them finishes')
+    const cached = solo(JSON.stringify(filters))
+    const excess = solo(categorySettings('food_and_drink'))
+    const result = await Promise.race([Promise.all([cached, excess]), firstResponse])
+    assert(Array.isArray(result), 'Cache hits and over-quota requests should not wait for refreshes')
+    assert.deepEqual(await result[0].json(), cards)
+    assert.deepEqual(await result[1].json(), [])
+    assert.equal(requests.length, 6)
+  } finally {
+    provider.emit('release')
   }
+  const refreshed = await Promise.all(attempts.map(async result => (await result).json()))
+  for (const batch of refreshed) assert(Array.isArray(batch) && batch.length > 0)
+  assert.deepEqual(refreshed[0], refreshed.at(-1))
   assert.equal(requests.length, 6)
-  assert.deepEqual(await (await solo(JSON.stringify(filters))).json(), cards)
   assert.deepEqual(await (await solo()).json(), cards)
   assert.equal(requests.length, 7)
   assert.equal(requests[6].search, '')
