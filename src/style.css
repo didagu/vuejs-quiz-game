@@ -104,7 +104,6 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
 @media(max-width: 550px) {
   .play { margin-top: 10px; gap: 18px }
   .strip, .meta { font-size: .95rem }
-  .home:has(form) .hero { display: none }
   .home:has(form) { padding-top: 32px }
   .copy { font-size: 1.5rem }
 }
@@ -179,4 +178,55 @@ header:has(~ .in-round) { padding-block: clamp(10px, 2svh, 24px) }
 }
 @media (max-width: 550px) and (max-height: 680px) {
   .in-round > section { padding: 10px }
+}
+
+#form-error { color: #9b231b; font-weight: 700 }
+@media (min-width: 851px) and (max-height: 800px) {
+  header:has(~ .home) { padding-block: 14px }
+  .home { padding-block: 12px 28px; min-height: calc(100svh - 80px) }
+  .home .menu { padding: 22px; gap: 14px }
+  .home .action { min-height: 76px; padding: 10px 14px }
+  .mascot { width: min(75%, 40svh); margin-bottom: 8px }
+}
+@media (max-width: 850px) {
+  header:has(~ .home) { padding-block: 12px }
+  .home { padding-block: 8px 22px; gap: 18px }
+  .home:not(:has(form)) .hero { display: flex; align-items: center; justify-content: center; gap: 8px }
+  .home .mascot { width: 32% }
+  .home .headline { text-align: left; font-size: clamp(26px, 7.8vw, 40px) }
+  .home .hero p { display: none }
+  .home:has(form) .hero { display: none }
+}
+@media (max-width: 850px) and (max-height: 760px), (max-width: 380px) {
+  header:has(~ .home) { padding-block: 7px }
+  .home { padding-top: 2px; gap: 12px }
+  .home .menu { padding: 16px; gap: 11px }
+  .home .action { min-height: 68px; font-size: 1.1rem; padding: 7px 9px; gap: 8px }
+  .home .action small { font-size: .74rem }
+}
+header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
+.play[data-phase=lobby] {
+  margin-block: 6px 0; row-gap: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 76px); grid-template-rows: auto auto 1fr;
+}
+.play[data-phase=lobby] section { grid-column: 1; padding: 22px }
+.play[data-phase=lobby] aside { grid-column: 2; grid-row: 1/4; overflow: auto; max-height: 100%; min-height: 0 }
+.play[data-phase=lobby] .alone { grid-column: 1 }
+.play[data-phase=lobby] .room-settings { margin: 14px 0 0; text-align: left; font-size: .9rem; display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.play[data-phase=lobby] .room-settings p { margin: 0 }
+.play[data-phase=lobby] .room-settings button { margin: 0; flex-shrink: 0 }
+.play[data-phase=lobby] .room-settings p:first-child { max-height: 4.5em; overflow: auto; flex: 1 1 150px }
+#lobby-start { grid-column: 1 }
+@media (max-width: 850px) {
+  header:has(~ .play[data-phase=lobby]) { padding-block: 6px }
+  .play[data-phase=lobby] { max-height: calc(100dvh - 64px); grid-template-rows: auto minmax(110px,1fr) auto; row-gap: 14px }
+  .play[data-phase=lobby]:has(.alone) { grid-template-rows: auto auto minmax(110px,1fr) auto }
+  .play[data-phase=lobby] :is(section,aside) { padding: 14px }
+  .play[data-phase=lobby] aside { grid-column: 1; grid-row: auto; height: 100% }
+  .play[data-phase=lobby] h2 { font-size: 1.2rem }
+  .play[data-phase=lobby] ol { margin-top: 6px }
+  .play[data-phase=lobby] li { padding: 6px }
+  .play[data-phase=lobby] .room-settings { font-size: .82rem; gap: 6px }
+  .play[data-phase=lobby] section > p { margin: 8px 0 0; font-size: .88rem }
+  #lobby-start { position: sticky; bottom: max(12px, env(safe-area-inset-bottom)) }
 }

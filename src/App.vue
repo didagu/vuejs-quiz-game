@@ -34,6 +34,7 @@ const leaders = computed(() => room.value?.players.filter(p => p.score === room.
 const reveal = computed(() => game.value?.phase === 'reveal')
 const hadCompany = ref(false)
 watch(room, state => {
+  if (state) mode.value = undefined
   if (!state) hadCompany.value = false
   else if (onlineCount.value > 1 || state.players.length > 1) hadCompany.value = true
 })
@@ -73,7 +74,7 @@ function openSetup() {
   try {
     saved = parseSettings(JSON.parse(localStorage.getItem(soloKey) ?? 'null'), false)
   } catch { /* Ignore unusable preferences. */ }
-  setup.value = saved ?? { ...defaultSettings(false), seconds: timed.value ? 15 : 0 }
+  setup.value = saved ?? { ...defaultSettings(false), seconds: 0 }
 }
 
 function closeSetup() {
@@ -106,12 +107,54 @@ watch(room, state => {
   }
 })
 
+const exit = ref<HTMLDialogElement>()
+const playing = computed(() => inRound.value || game.value?.phase === 'countdown')
+watch(playing, active => { if (!active) exit.value?.close() })
+
+function requestExit() {
+  if (playing.value) exit.value?.showModal()
+  else home()
+}
+
 function home() {
+  exit.value?.close()
   setup.value = custom.value = undefined
   cancelSolo()
   mode.value = undefined
   leave()
 }
+
+// Keep one history entry above Home. A form or setup becomes the game
+// when submitted. Back never replays a request or restores a discarded seat.
+const page = computed(() => game.value || offline.value ? 'game' : setup.value ? 'setup' : mode.value)
+function markPage() {
+  history.pushState({ quizbolt: page.value }, '')
+}
+watch(page, current => {
+  if (!current) {
+    if (history.state?.quizbolt) history.back()
+  } else if (history.state?.quizbolt) {
+    history.replaceState({ quizbolt: current }, '')
+  } else markPage()
+}, { immediate: true })
+
+function navigate(event: PopStateEvent) {
+  if (!page.value) {
+    const destination = event.state?.quizbolt
+    if (destination === 'create' || destination === 'join') mode.value = destination
+    else if (destination === 'setup') openSetup()
+    else if (destination === 'game') history.back()
+    return
+  }
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[open]:not(.setup)')
+  if (dialog || playing.value || (setup.value && room.value)) markPage()
+  if (dialog) dialog.close()
+  else if (setup.value) {
+    if (!room.value || !busy.value || offline.value) closeSetup()
+  } else requestExit()
+}
+window.addEventListener('popstate', navigate)
+onScopeDispose(() => window.removeEventListener('popstate', navigate))
 
 watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.phase], async (_, [wasEditing]) => {
   await nextTick()
@@ -133,8 +176,16 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
 </script>
 
 <template>
-  <QuizHeader v-if="!setup || !mobile" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="home"/>
-  <p v-if="error && !setup" role="alert" class="notice">{{ error }}</p>
+  <QuizHeader v-if="!setup || !mobile" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="requestExit"/>
+  <dialog ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
+    <h2 id="exit-title">Leave this {{ solo ? 'quiz' : 'room' }}?</h2>
+    <p id="exit-description">{{ solo ? 'Your progress in this quiz will be lost.' : 'You’ll lose your seat. The room clock keeps running for everyone.' }}</p>
+    <div class="tools">
+      <button autofocus class="mint" @click="exit?.close()">Stay</button>
+      <button class="peach" @click="home">Leave</button>
+    </div>
+  </dialog>
+  <p v-if="error && !setup && (!mode || game)" role="alert" class="notice">{{ error }}</p>
   <p v-if="offline && !setup" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
   <QuizSetup v-if="setup" :initial="setup" :live="!!room" :mobile="mobile" :busy="!!pending || busy" :offline="offline"
     :notice="room ? error : notice" :available="offer?.cards.length"
@@ -156,19 +207,20 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
       <h1 tabindex="-1">{{ mode === 'create' ? 'Create a room' : 'Join a room' }}</h1>
-      <label>Display name<input data-testid="name" required maxlength="24" v-model.trim="name" autocomplete="nickname" placeholder="Your name"></label>
-      <label v-if="mode==='join'">Room code<input data-testid="code" required maxlength="6" minlength="6" v-model.trim="code" placeholder="ABC123" style="text-transform:uppercase"></label>
+      <label>Display name<input data-testid="name" required maxlength="24" v-model.trim="name" @input="error=''" autocomplete="nickname" placeholder="Your name"></label>
+      <label v-if="mode==='join'">Room code<input data-testid="code" required maxlength="6" minlength="6" v-model.trim="code" @input="error=''" :aria-invalid="!!error && !error.includes('name')" :aria-describedby="error ? 'form-error' : undefined" placeholder="ABC123" style="text-transform:uppercase"></label>
+      <small v-if="error" id="form-error" role="alert">{{ error }}</small>
       <button class="mint" data-testid="submit" :disabled="busy || !name">{{ mode === 'create' ? 'Create room' : 'Join room' }}<ArrowRight/></button>
     </form>
   </main>
 
   <main v-else-if="game && (!setup || !mobile)" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
-    <div class="strip">
+    <div v-if="game.phase !== 'lobby'" class="strip">
       <span><Users v-if="room"/><UserRound v-else/>{{ room ? 'Room ' + room.code : 'Solo quiz' }}</span>
       <button v-if="room && mobile && inRound" class="bare scores" aria-haspopup="dialog" @click="scores?.showModal()">
         <Trophy/> Scores
       </button>
-      <span v-if="game.phase !== 'lobby'"><Zap fill="#ffda46"/><strong data-testid="score">{{ me?.score }}</strong> pts</span>
+      <span><Zap fill="#ffda46"/><strong data-testid="score">{{ me?.score }}</strong> pts</span>
     </div>
     <div v-if="alone" class="alone" role="status" data-testid="alone">
       <UserRound/>
@@ -176,7 +228,7 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
       <span v-else>You’re the only player connected. You need one more to start.</span>
     </div>
     <section class="panel">
-      <RoomInvite v-if="game.phase === 'lobby'" :code="game.code" @error="error = $event"/>
+      <RoomInvite v-if="game.phase === 'lobby'" :code="game.code" :online="onlineCount"/>
       <div v-else-if="game.phase==='countdown'" class="center" role="status">
         <h1 tabindex="-1">Rematch starts in</h1>
         <strong class="headline" data-testid="rematch">{{ Math.ceil(timeLeft / 1000) || 'Go!' }}</strong>
@@ -189,9 +241,6 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
       </div>
       <QuizRound v-else :key="game.roundId" :game="game" :solo="!!solo" :time-left="timeLeft"
         :disabled="busy || offline" @answer="solo ? solo.answer($event) : answer($event)" @next="solo?.next()"/>
-      <p v-if="room?.phase === 'lobby' && room.host === room.me && (room.settings?.edition ?? 'global') === 'global'" class="center">
-        Open Customize quiz for Naija trivia or Geography packs.
-      </p>
       <RoomControls v-if="room && (room.phase === 'lobby' || room.phase === 'finished')"
         :room="room" :online-count="onlineCount" :disabled="busy || offline"
         @customize="openSetup" @start="start"/>
@@ -205,6 +254,7 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
       <RoomLeaderboard :room="room"/>
     </dialog>
     <RoomLeaderboard v-else-if="room" :room="room"/>
+    <div v-if="room?.phase==='lobby' && room.host===room.me" id="lobby-start"/>
     <details v-if="game.review?.length" class="panel review">
       <summary>Review answers ({{ game.review.length }})</summary>
       <article v-for="(item, index) in game.review" :key="index">
