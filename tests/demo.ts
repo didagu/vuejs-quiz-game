@@ -122,7 +122,7 @@ try {
   await host.getByTestId('offline').waitFor({ state: 'hidden' })
   assert.equal(await unsavedCount.getAttribute('aria-pressed'), 'true')
   await host.getByTestId('setup-cancel').click()
-  assert.match(await host.getByTestId('room-settings').innerText(), /^5 questions/)
+  assert.match(await host.getByTestId('room-settings').innerText(), /^Global · 5 questions/)
 
   await guest.getByTestId('join').click()
   await guest.getByTestId('name').fill(guestName)

@@ -7,14 +7,19 @@
     "node": ">=22.19"
   },
   "scripts": {
-    "dev": "vite build && wrangler dev --local --port 5173",
+    "dev": "npm run questions:compile && vite build && wrangler dev --local --port 5173",
     "serve": "npm run dev",
-    "build": "vue-tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
-    "start": "wrangler dev --local --port 5173",
-    "test": "vite build && tsx --test tests/*.test.ts",
+    "build": "npm run questions:compile && vue-tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
+    "start": "npm run questions:compile && wrangler dev --local --port 5173",
+    "test": "npm run test:go && npm run questions:compile && vite build && tsx --test tests/*.test.ts",
+    "test:naija": "tsx tests/naija.e2e.ts",
     "demo": "tsx tests/demo.ts",
     "deploy:check": "npm run build && wrangler deploy --dry-run",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "questions:validate": "node backend/go.mjs run ./cmd/quizbolt validate",
+    "questions:compile": "node backend/go.mjs run ./cmd/quizbolt compile",
+    "questions:stats": "node backend/go.mjs run ./cmd/quizbolt stats",
+    "test:go": "node backend/go.mjs vet ./... && node backend/go.mjs test ./..."
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",

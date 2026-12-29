@@ -1,0 +1,11 @@
+# Places, books, education, public life and history
+
+The question text and alternatives were written for QuizBolt. Every record has a source and a fact key. The reference is shown after the answer. These links identify evidence used during research, not a live feed or an endorsement.
+
+- **Places**. State capitals and zones were matched to the [state table](https://en.wikipedia.org/wiki/States_of_Nigeria). Slogans are nicknames, not necessarily current official branding. The airport questions use IATA codes. LGA questions require both names to occur under the same state in the [LGA list](https://en.wikipedia.org/wiki/Local_government_areas_of_Nigeria) and [second state directory](https://github.com/temikeezy/nigeria-geojson-data/blob/master/data/lgas.json). Names found in multiple states and inconsistent assignments were dropped. Each retained pair is used once.
+- **Books**. A curated author and work list was matched to the linked writer profiles. A work receives a single question, not an additional reverse question. Some of these authors are part of the diaspora.
+- **Campus life**. Abbreviations use the Nigerian university list. Campus locations use the National Universities Commission directories for [federal](https://www.nuc.edu.ng/nigerian-univerisities/federal-univeristies/), [state](https://www.nuc.edu.ng/nigerian-univerisities/state-univerisity/) and [private](https://www.nuc.edu.ng/nigerian-univerisities/private-univeristies/) institutions. Questions ask for the directory listing because universities may have additional campuses. We excluded conflicting locations for Ajayi Crowther and Kwara State universities.
+- **Public life**. Acronyms and missing words are based on listed organisation names. The [NCAA](https://ncaa.gov.ng/) spelling follows the authority’s own website.
+- **History and heritage**. Dates and events were matched to the linked chronological and state creation tables. Titles refer to traditions, not to individual office holders. Answer alternatives exclude broad umbrella titles where they might also be valid.
+
+Secondary sources can be incomplete. This is a source and consistency review with automated checks, not a certification by the organisations mentioned. Difficulty and pack assignments are editorial judgments.

@@ -10,7 +10,20 @@ export const categories: Record<string, string> = {
   general_knowledge: 'General Knowledge', society_and_culture: 'Society & Culture',
 }
 
+export const ngCategories: Record<string, string> = {
+  music: 'Naija Music', screen: 'Nollywood & TV', sport: 'Sport', pidgin: 'Pidgin & Slang',
+  food: 'Food', life: 'Everyday Life', books: 'Books', campus: 'Campus Life',
+  places: 'Places', history: 'History & Heritage', civic: 'Public Life',
+}
+
+export const ngPacks: Record<string, string> = {
+  general: 'How Nigerian Are You?', street: 'Area Boy or Ajebutter?', nineties: 'Born in the 90s',
+  music: 'Sabi Your Music?', diaspora: 'Japa Chronicles',
+}
+
 export interface QuizSettings {
+  edition?: 'global' | 'ng'
+  pack?: string
   count: number
   seconds: number
   categories: string[]
@@ -23,7 +36,7 @@ export function defaultSettings(live: boolean): QuizSettings {
 }
 
 export function isFiltered(s: QuizSettings) {
-  return !!(s.categories.length || s.difficulties.length || s.tags.length)
+  return s.edition === 'ng' || !!(s.categories.length || s.difficulties.length || s.tags.length)
 }
 
 function selection(value: unknown, max: number, allowed: (key: string) => boolean): value is string[] {
@@ -34,22 +47,30 @@ function selection(value: unknown, max: number, allowed: (key: string) => boolea
 export function parseSettings(value: unknown, live: boolean): QuizSettings | undefined {
   if (!value || typeof value !== 'object') return
   const s = value as Partial<QuizSettings>
+  const ng = s.edition === 'ng'
+  if (s.edition !== undefined && !ng && s.edition !== 'global') return
+  if (s.pack !== undefined && (!ng || typeof s.pack !== 'string' || !Object.hasOwn(ngPacks, s.pack))) return
+  const allowedCategories = ng ? ngCategories : categories
   if (typeof s.count !== 'number' || ![5, 10, 15, 20].includes(s.count) ||
       typeof s.seconds !== 'number' || ![10, 15, 30, 60].includes(s.seconds) && (live || s.seconds !== 0) ||
-      !selection(s.categories, 10, key => Object.hasOwn(categories, key)) ||
+      !selection(s.categories, s.pack ? 0 : Object.keys(allowedCategories).length, key => Object.hasOwn(allowedCategories, key)) ||
       !selection(s.difficulties, 3, key => ['easy', 'medium', 'hard'].includes(key)) ||
-      !selection(s.tags, 3, key => Object.hasOwn(topics, key))) return
+      !selection(s.tags, ng ? 0 : 3, key => Object.hasOwn(topics, key))) return
   return {
+    ...(ng ? { edition: s.edition, pack: s.pack } : {}),
     count: s.count, seconds: s.seconds, categories: [...s.categories].sort(),
     difficulties: [...s.difficulties].sort(), tags: [...s.tags].sort(),
   }
 }
 
 export function describeSettings(s: QuizSettings) {
+  const ng = s.edition === 'ng'
+  const labels = ng ? ngCategories : categories
   return [
+    ng ? 'Naija' : 'Global',
     `${s.count} questions`, s.seconds ? `${s.seconds}s each` : 'No timer',
     s.difficulties.length ? s.difficulties.map(d => d[0].toUpperCase() + d.slice(1)).join(', ') : 'Mixed difficulty',
-    s.categories.length ? s.categories.map(c => categories[c]).join(', ') : 'All categories',
+    s.pack ? ngPacks[s.pack] : s.categories.length ? s.categories.map(c => labels[c]).join(', ') : 'All categories',
     s.tags.map(t => topics[t]).join(', '),
   ].filter(Boolean).join(' · ')
 }

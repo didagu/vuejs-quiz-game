@@ -2,9 +2,9 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import {
   ArrowLeft, ArrowRight, BookOpen, Brain, Check, Clapperboard, FlaskConical, Globe,
-  Landmark, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
+  GraduationCap, Landmark, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
 } from '@lucide/vue'
-import { categories, defaultSettings, topics, type QuizSettings } from '../shared/settings.ts'
+import { categories, defaultSettings, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
 
 const props = defineProps<{
   initial: QuizSettings
@@ -21,10 +21,13 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref<QuizSettings>({ ...props.initial })
+const naija = computed(() => draft.value.edition === 'ng')
 const icons: Record<string, typeof Brain> = {
   arts_and_literature: BookOpen, film_and_tv: Clapperboard, food_and_drink: Utensils,
   general_knowledge: Brain, geography: Globe, history: Landmark, music: Music,
   science: FlaskConical, society_and_culture: Users, sport_and_leisure: Trophy,
+  screen: Clapperboard, sport: Trophy, pidgin: MessageCircle, food: Utensils,
+  life: Users, books: BookOpen, campus: GraduationCap, places: MapPin, civic: Landmark,
 }
 const search = ref('')
 const topicSearch = useTemplateRef<HTMLInputElement>('topicSearch')
@@ -49,10 +52,23 @@ function change(settings: Partial<QuizSettings>) {
   emit('changed')
 }
 
+function selectEdition(edition: 'global' | 'ng') {
+  if (edition === (draft.value.edition ?? 'global')) return
+  search.value = ''
+  change({ edition, categories: [], tags: [], pack: undefined })
+}
+
+function reset() {
+  search.value = ''
+  draft.value = defaultSettings(props.live)
+  emit('changed')
+}
+
 async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string) {
   const values = draft.value[field]
   const removing = values.includes(key)
-  change({ [field]: removing ? values.filter(v => v !== key) : [...values, key] })
+  const next = removing ? values.filter(v => v !== key) : [...values, key]
+  change(field === 'categories' ? { categories: next, pack: undefined } : { [field]: next })
   if (field !== 'tags') return
 
   search.value = ''
@@ -67,11 +83,29 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
     <div class="strip">
       <button class="bare" data-testid="setup-cancel" :disabled="live && busy" @click="emit('cancel')"><ArrowLeft/> Back</button>
       <button class="small" data-testid="setup-reset" :disabled="busy"
-        @click="search = ''; change(defaultSettings(live))"><RotateCcw/> Reset</button>
+        @click="reset"><RotateCcw/> Reset</button>
     </div>
     <div class="panel">
       <h1 tabindex="-1">{{ live ? 'Room settings' : 'Set up your solo quiz' }}</h1>
       <fieldset :disabled="busy">
+        <section class="editions">
+          <h2>Edition</h2>
+          <div class="row">
+            <button data-testid="edition-global" :aria-pressed="!naija" @click="selectEdition('global')">
+              <Globe/> Global
+            </button>
+            <button data-testid="edition-ng" :aria-pressed="naija" @click="selectEdition('ng')">
+              <span class="flag" aria-hidden="true"></span> Naija
+            </button>
+          </div>
+        </section>
+        <section v-if="naija" class="packs">
+          <h2>Quick packs <small>Pick a pack or choose your own categories below</small></h2>
+          <div class="chips">
+            <button v-for="(name, key) in ngPacks" :key="key" class="small" :data-testid="'pack-' + key"
+              :aria-pressed="draft.pack === key" @click="change({ pack: key, categories: [] })">{{ name }}</button>
+          </div>
+        </section>
         <div class="rules">
           <section>
             <h2>Questions</h2>
@@ -101,16 +135,16 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
         <section>
           <h2>Categories <small>Pick one or more</small></h2>
           <div class="cards">
-            <button data-testid="category-any" :aria-pressed="!draft.categories.length"
-              @click="change({ categories: [] })"><Shuffle/> Any category</button>
-            <button v-for="(name, key) in categories" :key="key" :data-testid="'category-' + key"
+            <button data-testid="category-any" :aria-pressed="!draft.categories.length && !draft.pack"
+              @click="change({ categories: [], pack: undefined })"><Shuffle/> Any category</button>
+            <button v-for="(name, key) in (naija ? ngCategories : categories)" :key="key" :data-testid="'category-' + key"
               :aria-pressed="draft.categories.includes(key)" @click="toggle('categories', key)">
               <component :is="icons[key] || Brain"/>{{ name }}
               <Check v-if="draft.categories.includes(key)" class="tick"/>
             </button>
           </div>
         </section>
-        <section class="topics">
+        <section v-if="!naija" class="topics">
           <h2>Topics <small>Optional · {{ draft.tags.length }} of 3</small></h2>
           <label v-if="draft.tags.length < 3">
             <Search/>
@@ -161,7 +195,14 @@ h2 small { font: 600 .82rem 'DM Sans Variable', sans-serif; letter-spacing: norm
 .cards button { position: relative; flex-direction: column; gap: .2rem; line-height: 1.12; font-size: .82rem; min-height: 72px }
 .cards button[aria-pressed=true] { background: var(--mint) }
 .tick { position: absolute; right: .2rem; top: .2rem; width: 16px; height: 16px }
-.topics { grid-column: 1 / -1 }
+.editions, .packs, .topics { grid-column: 1 / -1 }
+.editions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.4rem }
+.editions h2 { margin: 0 }
+.editions .row { flex: 1; max-width: 22rem }
+.editions button { min-width: 6rem }
+.editions button:last-child[aria-pressed=true], .packs button[aria-pressed=true] { background: var(--mint) }
+.flag { width: 24px; height: 16px; border-radius: 3px; border: 1.5px solid var(--ink);
+  background: linear-gradient(to right, #008751 33%, white 33% 67%, #008751 67%) }
 label { display: block; position: relative }
 label svg { position: absolute; top: 50%; left: .8rem; transform: translateY(-50%) }
 input { padding: .55rem 1rem .55rem 2.8rem }

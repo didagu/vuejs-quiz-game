@@ -6,11 +6,14 @@ import { defaultSettings, isFiltered, type QuizSettings } from '../shared/settin
 import { quizDeckSource } from '../shared/telemetry.ts'
 import { trackQuizAttempt } from './telemetry.ts'
 
-function isTriviaCard(value: unknown): value is Card {
+function isCard(value: unknown, settings: QuizSettings): value is Card {
   if (!value || typeof value !== 'object') return false
   const card = value as Partial<Card>
   const hasText = (text: unknown) => typeof text === 'string' && text.trim().length > 0
-  return card.source === 'trivia' && hasText(card.category) && hasText(card.prompt) &&
+  const sourceMatches = settings.edition === 'ng'
+    ? card.source === 'naija' && typeof card.reference === 'string' && card.reference.startsWith('https://')
+    : card.source === 'trivia'
+  return sourceMatches && hasText(card.category) && hasText(card.prompt) &&
     hasText(card.explanation) && Array.isArray(card.options) && card.options.length === 4 &&
     card.options.every(hasText) && new Set(card.options).size === 4 &&
     typeof card.correct === 'number' && Number.isInteger(card.correct) && card.correct >= 0 && card.correct < 4
@@ -22,7 +25,7 @@ async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<
     const response = await fetch('/api/solo' + query, { signal })
     if (!response.ok) return
     const data: unknown = await response.json()
-    if (Array.isArray(data)) return data.slice(0, 25).filter(isTriviaCard)
+    if (Array.isArray(data)) return data.slice(0, 25).filter(card => isCard(card, settings))
   } catch {
     return undefined
   }
@@ -147,6 +150,7 @@ export class Solo {
     this.state.choice = choice
     this.state.correct = card.correct
     this.state.explanation = card.explanation
+    this.state.reference = card.reference
     this.state.phase = 'reveal'
   }
 
@@ -172,6 +176,7 @@ export class Solo {
     this.state.choice = null
     delete this.state.correct
     delete this.state.explanation
+    delete this.state.reference
     this.state.players[0].answered = false
     this.state.phase = 'question'
   }

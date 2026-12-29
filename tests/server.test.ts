@@ -564,3 +564,71 @@ test('short filtered rematches require confirmation and keep completed results u
     assert.equal(request.mode, 'live')
   }
 })
+
+test('Naija works with the external provider disabled, keeps live answers private and honours host filters', async t => {
+  const { questions } = await import('./naija-source.ts')
+  const { modeFor } = await import('../server/mode.ts')
+  const { ngPacks } = await import('../shared/settings.ts')
+  const connect = await fixture(t, { REVEAL_MS: '200' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  const settings = { edition: 'ng', categories: ['music'], tags: [], difficulties: ['easy'], seconds: 30, count: 5 } as const
+  const config = { ...settings, categories: ['music'], tags: [], difficulties: ['easy'] }
+  const byPrompt = new Map(questions.map(entry => [entry.prompt, entry]))
+  const solo = new URL('/api/solo', host.socket.url)
+  solo.protocol = 'http:'
+  for (const pack of Object.keys(ngPacks)) {
+    solo.searchParams.set('settings', JSON.stringify({ ...config, pack, categories: [], difficulties: [] }))
+    const result = await fetch(solo)
+    assert.equal(result.status, 200)
+    const batch = await result.json() as { prompt: string; source: string; options: string[]; correct: number }[]
+    assert.ok(batch.length >= 5)
+    for (const card of batch) {
+      assert.equal(modeFor(card.prompt), 'solo')
+      assert.equal(card.source, 'naija')
+      assert.equal(card.options[card.correct], byPrompt.get(card.prompt)?.answer)
+    }
+  }
+  solo.searchParams.set('settings', JSON.stringify({ ...config, pack: 'unknown' }))
+  assert.equal((await fetch(solo)).status, 400)
+  assert.match((await guest.send({ type: 'configure', settings: config })).error ?? '', /host/)
+  assert.deepEqual(await host.send({ type: 'configure', settings: config }), {})
+  const preview = await guest.stateWhen(s => s.settings?.edition === 'ng')
+  assert.equal(preview.available, 5)
+  assert.equal(preview.question, undefined)
+  assert.equal(preview.reference, undefined)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const seen = new Set<string>()
+  for (let round = 1; round <= 5; round++) {
+    const playing = (s: State) => s.phase === 'question' && s.round === round
+    const a = await host.stateWhen(playing)
+    const b = await guest.stateWhen(playing)
+    assert.deepEqual(a.question, b.question)
+    assert.equal(a.deadline, b.deadline)
+    assert.equal(a.duration, 30_000)
+    assert.equal(a.reference, undefined)
+    assert.equal(a.correct, undefined)
+    assert.equal(a.explanation, undefined)
+    assert.ok(a.question)
+    assert.deepEqual(Object.keys(a.question).sort(), ['category', 'options', 'prompt', 'source'])
+    const row = byPrompt.get(a.question.prompt)!
+    assert.equal(modeFor(row.prompt), 'live')
+    assert.equal(row.category, 'music')
+    assert.equal(row.difficulty, 'easy')
+    assert.ok(!seen.has(row.prompt))
+    seen.add(row.prompt)
+    const choice = a.question.options.indexOf(row.answer)
+    assert.ok(choice >= 0)
+    const answer = { type: 'answer', roundId: a.roundId, choice } as const
+    assert.deepEqual(await host.send(answer), {})
+    assert.deepEqual(await guest.send({ ...answer, choice: (choice + 1) % 4 }), {})
+    const reveal = await guest.stateWhen(s => s.roundId === a.roundId && s.phase === 'reveal')
+    assert.equal(reveal.correct, choice)
+    assert.equal(reveal.reference, row.source)
+    assert.equal(reveal.explanation, row.explanation)
+    assert.deepEqual(reveal.players.map(p => p.score), [round * 100, 0])
+  }
+})

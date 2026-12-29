@@ -57,6 +57,9 @@ const progress = computed(() => {
       <template v-else>{{ game.choice===null ? 'Pick one answer to lock it in.' : 'Answer locked. Waiting for the others…' }}</template>
     </div>
     <button v-if="reveal && solo" class="mint" data-testid="next" @click="emit('next')">{{ lastRound ? 'See results' : 'Next question' }} <ArrowRight/></button>
+    <small v-if="reveal && game.question.source === 'naija' && game.reference?.startsWith('https://')" class="credit">
+      Naija edition · <a :href="game.reference" target="_blank" rel="noopener noreferrer">View question source</a>
+    </small>
     <small v-if="game.question.source === 'trivia'" class="credit">
       Question by <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
       (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>).
