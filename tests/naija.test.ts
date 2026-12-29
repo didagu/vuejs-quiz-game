@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync, readdirSync } from 'node:fs'
-import { matches, naijaCards, questions, toCard } from '../server/naija.ts'
+import catalogue from '../generated/ng.json' with { type: 'json' }
+import { questions } from './naija-source.ts'
+import { matches, naijaCards, pools, toCard } from '../server/naija.ts'
 import { modeFor } from '../server/mode.ts'
 import { defaultSettings, describeSettings, isFiltered, ngCategories, ngPacks, parseSettings, type QuizSettings } from '../shared/settings.ts'
 import { mixDeck, promptKey, sample } from '../shared/sample.ts'
@@ -40,9 +42,31 @@ test('Naija catalogue has exactly 3,000 distinct facts and prompts with sources 
   }
 })
 
+const rows = new Map([...pools.solo, ...pools.live].map(row => [row[0], row]))
+
+test('packed rows preserve every source field used in play and the Unicode mode split', () => {
+  assert.equal(catalogue.version, 1)
+  assert.deepEqual([...catalogue.sources].sort(), [...new Set(questions.map(q => q.source))].sort())
+  const remaining = new Map(questions.map(q => [q.prompt, q]))
+  for (const mode of ['solo', 'live'] as const) {
+    for (const row of pools[mode]) {
+      const q = remaining.get(row[0])
+      assert.ok(q, 'Unexpected or repeated prompt: ' + row[0])
+      remaining.delete(q.prompt)
+      assert.equal(modeFor(q.prompt), mode, q.fact)
+      assert.deepEqual(row, [
+        q.prompt, q.answer, ...q.wrong, q.explanation, catalogue.sources.indexOf(q.source),
+        q.difficulty, q.category, q.pack,
+      ], q.fact)
+      assert.equal(toCard(row).prompt, q.prompt, q.fact)
+    }
+  }
+  assert.equal(remaining.size, 0, 'Missing source questions')
+})
+
 test('every question survives shuffling, scores exactly one of four choices and reveals the right citation', () => {
   for (const entry of questions) {
-    const [card] = sample([toCard(entry)], 1)
+    const [card] = sample([toCard(rows.get(entry.prompt)!)], 1)
     assert.equal(card.options[card.correct], entry.answer, entry.fact)
     assert.deepEqual([...card.options].sort(), [entry.answer, ...entry.wrong].sort(), entry.fact)
     let wins = 0
@@ -71,12 +95,13 @@ test('every question survives shuffling, scores exactly one of four choices and 
 
 test('every entry matches its own filters and is excluded by other categories and levels', () => {
   for (const q of questions) {
+    const row = rows.get(q.prompt)!
     const selected = { ...ng, categories: [q.category], difficulties: [q.difficulty] }
-    assert.ok(matches(q, selected), q.fact)
-    assert.ok(matches(q, { ...ng, pack: q.pack }), q.fact)
-    assert.ok(!matches(q, { ...ng, categories: [q.category === 'music' ? 'life' : 'music'] }), q.fact)
-    assert.ok(!matches(q, { ...ng, difficulties: [q.difficulty === 'easy' ? 'hard' : 'easy'] }), q.fact)
-    assert.equal(matches(q, { ...ng, pack: 'music' }), q.category === 'music', q.fact)
+    assert.ok(matches(row, selected), q.fact)
+    assert.ok(matches(row, { ...ng, pack: q.pack }), q.fact)
+    assert.ok(!matches(row, { ...ng, categories: [q.category === 'music' ? 'life' : 'music'] }), q.fact)
+    assert.ok(!matches(row, { ...ng, difficulties: [q.difficulty === 'easy' ? 'hard' : 'easy'] }), q.fact)
+    assert.equal(matches(row, { ...ng, pack: 'music' }), q.category === 'music', q.fact)
   }
 })
 
@@ -91,7 +116,7 @@ test('both modes have playable packs and strict category and difficulty intersec
       assert.equal(new Set(cards.map(q => q.prompt)).size, cards.length)
       for (const card of cards) {
         assert.equal(modeFor(card.prompt), mode)
-        assert.ok(matches(index.get(card.prompt)!, settings))
+        assert.ok(matches(rows.get(card.prompt)!, settings))
       }
     }
     for (const category of Object.keys(ngCategories)) {

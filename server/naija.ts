@@ -1,44 +1,46 @@
-import music from '../content/ng/music.json' with { type: 'json' }
-import screen from '../content/ng/screen.json' with { type: 'json' }
-import culture from '../content/ng/culture.json' with { type: 'json' }
-import knowledge from '../content/ng/knowledge.json' with { type: 'json' }
+import catalogue from '../generated/ng.json' with { type: 'json' }
 import { ngCategories, type QuizSettings } from '../shared/settings.ts'
 import type { Card } from '../shared/protocol.ts'
-import { modeFor, type Mode } from './mode.ts'
+import type { Mode } from './mode.ts'
 
-export const questions = [...music, ...screen, ...culture, ...knowledge]
-type Entry = typeof questions[number]
+// The compiler partitions the Worker-only catalogue. Keep rows packed until
+// selection so starting an isolate doesn't require visiting every question.
+type Row = readonly [
+  prompt: string, answer: string, wrong1: string, wrong2: string, wrong3: string,
+  explanation: string, sourceIndex: number, difficulty: string, category: string, pack: string,
+]
+if (catalogue.version !== 1) throw new Error('Unsupported Naija catalogue version')
+export const pools = catalogue as unknown as Record<Mode, readonly Row[]>
+const difficulty = (row: Row) => row[7]
+const category = (row: Row) => row[8]
+const packId = (row: Row) => row[9]
 
-// Partition once per isolate. Neither the client bundle nor the solo endpoint
-// should contain a live card's answer key or its reference link.
-const pools: Record<Mode, Entry[]> = { live: [], solo: [] }
-for (const entry of questions) pools[modeFor(entry.prompt)].push(entry)
-
-export function matches(entry: Entry, settings: QuizSettings) {
+export function matches(entry: Row, settings: QuizSettings) {
   const { categories, difficulties, pack } = settings
-  if (difficulties.length && !difficulties.includes(entry.difficulty)) return false
-  if (categories.length && !categories.includes(entry.category)) return false
+  if (difficulties.length && !difficulties.includes(difficulty(entry))) return false
+  if (categories.length && !categories.includes(category(entry))) return false
   if (!pack || pack === 'general') return true
-  return pack === 'music' ? entry.category === 'music' : pack === entry.pack
+  return pack === 'music' ? category(entry) === 'music' : pack === packId(entry)
 }
 
-export function toCard(entry: Entry): Card {
+export function toCard(entry: Row): Card {
+  const [prompt, answer, wrong1, wrong2, wrong3, explanation, sourceIndex] = entry
   return {
-    prompt: entry.prompt, options: [entry.answer, ...entry.wrong], correct: 0,
-    category: ngCategories[entry.category], explanation: entry.explanation,
-    source: 'naija', reference: entry.source,
+    prompt, options: [answer, wrong1, wrong2, wrong3], correct: 0,
+    category: ngCategories[category(entry)], explanation,
+    source: 'naija', reference: catalogue.sources[sourceIndex],
   }
 }
 
 // Pick a category before a card so the larger catalogues don't drown out
 // smaller ones. mixDeck handles answer shuffling and recent prompts.
 export function naijaCards(mode: Mode, settings: QuizSettings): Card[] {
-  const groups = new Map<string, Entry[]>()
+  const groups = new Map<string, Row[]>()
   for (const entry of pools[mode]) {
     if (!matches(entry, settings)) continue
-    const group = groups.get(entry.category)
+    const group = groups.get(category(entry))
     if (group) group.push(entry)
-    else groups.set(entry.category, [entry])
+    else groups.set(category(entry), [entry])
   }
   const available = [...groups.values()]
   const result: Card[] = []
