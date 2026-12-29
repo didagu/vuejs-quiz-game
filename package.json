@@ -13,6 +13,7 @@
     "start": "npm run questions:compile && wrangler dev --local --port 5173",
     "test": "npm run test:go && npm run questions:compile && vite build && tsx --test tests/*.test.ts",
     "test:naija": "tsx tests/naija.e2e.ts",
+    "test:geography": "tsx tests/geography.e2e.ts",
     "demo": "tsx tests/demo.ts",
     "deploy:check": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy",
@@ -25,6 +26,7 @@
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "@fontsource-variable/dm-sans": "^6.0.1",
     "@lucide/vue": "^1.96.0",
+    "flag-icons": "^7.10.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

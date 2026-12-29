@@ -1,7 +1,8 @@
 import type { QuizSettings } from './settings.ts'
 
 export interface Question {
-  source?: 'trivia' | 'naija'
+  source?: 'trivia' | 'naija' | 'geography'
+  flag?: string
   category: string
   prompt: string
   options: string[]
