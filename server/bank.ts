@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Card } from '../shared/protocol.ts'
 import { promptKey } from '../shared/sample.ts'
-import { fetchCards } from './provider.ts'
+import { isFiltered, type QuizSettings } from '../shared/settings.ts'
+import { fetchCards, providerUrl } from './provider.ts'
 
 const endpoint = 'https://the-trivia-api.com/v2/questions?limit=50&types=text_choice'
 type Mode = 'solo' | 'live'
@@ -9,6 +10,7 @@ export interface BankEnv {
   BANK: DurableObjectNamespace<QuestionBank>
   TRIVIA_URL?: string
 }
+interface Refresh { key: string; at: number }
 interface Batch { cards: Card[]; expires: number; retryAt: number }
 
 // A prompt always belongs to the same mode, even across refreshes. A caller
@@ -20,31 +22,52 @@ function modeFor(prompt: string): Mode {
 }
 
 export class QuestionBank extends DurableObject<BankEnv> {
-  async cards(mode: Mode): Promise<Card[]> {
+  async cards(mode: Mode, settings?: QuizSettings): Promise<Card[]> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const storage = this.ctx.storage.kv
-      let batch = storage.get<Batch>('batch')
-      if (!batch || Date.now() >= batch.retryAt) {
-        const cards = await fetchCards(this.env.TRIVIA_URL || endpoint)
+      const url = providerUrl(this.env.TRIVIA_URL || endpoint, settings)
+      const key = settings ? url : 'batch'
+      let batch = storage.get<Batch>(key)
+      const start = Date.now()
+      if (!batch || start >= batch.retryAt) {
+        // Each key can only refresh once a minute, so the six most recent
+        // distinct keys also bound total filtered traffic in a rolling minute.
+        const recent = settings ? storage.get<Refresh[]>('recent') ?? [] : []
+        if (recent.length >= 6 && start - recent[5].at < 60_000) {
+          return this.available(batch, mode)
+        }
+        const cards = await fetchCards(url, fetch, 1200, settings)
         const now = Date.now()
         batch = {
           cards: cards.length ? cards : batch?.cards ?? [],
           expires: cards.length ? now + 86_400_000 : batch?.expires ?? 0,
           retryAt: now + 60_000,
         }
-        storage.put('batch', batch)
+        if (settings) {
+          const next = [{ key, at: now }, ...recent.filter(item => item.key !== key)]
+          if (next.length > 16) storage.delete(next.pop()!.key)
+          storage.put('recent', next)
+        }
+        storage.put(key, batch)
       }
-      return Date.now() < batch.expires ? batch.cards.filter(card => modeFor(card.prompt) === mode).slice(0, 25) : []
+      return this.available(batch, mode)
     })
+  }
+
+  private available(batch: Batch | undefined, mode: Mode) {
+    if (!batch || Date.now() >= batch.expires) return []
+    return batch.cards.filter(card => modeFor(card.prompt) === mode).slice(0, 25)
   }
 }
 
-export async function getCards(env: BankEnv, mode: Mode): Promise<Card[]> {
+export async function getCards(env: BankEnv, mode: Mode, settings?: QuizSettings): Promise<Card[]> {
   if (env.TRIVIA_URL === 'off') return []
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    // Separate queues keep slow filtered requests from delaying ordinary games.
+    const filters = settings && isFiltered(settings) ? settings : undefined
     return await Promise.race([
-      env.BANK.getByName('shared').cards(mode),
+      env.BANK.getByName(filters ? 'filtered' : 'shared').cards(mode, filters),
       new Promise<Card[]>(resolve => { timer = setTimeout(() => resolve([]), 1600) }),
     ])
   } catch {

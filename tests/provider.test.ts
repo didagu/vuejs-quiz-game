@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fetchCards, parseCards } from '../server/provider.ts'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { unstable_dev } from 'wrangler'
+import { fetchCards, parseCards, providerUrl } from '../server/provider.ts'
 import { mixDeck } from '../shared/sample.ts'
 
 const url = 'https://the-trivia-api.com/v2/questions'
@@ -98,4 +101,84 @@ test('mixed decks count a reformatted local copy only once, even when short on c
   const cards = mixDeck(remote, local, 2, [])
   assert.equal(cards.length, 1)
   assert.equal(cards[0].source, 'trivia')
+})
+
+const filters = {
+  count: 5, seconds: 15, categories: ['history', 'geography'],
+  difficulties: ['medium', 'easy'], tags: ['place:germany', 'place:france'],
+}
+
+test('provider URL canonicalizes filters independently of selection order, timer and count', () => {
+  const base = url + '?limit=50&types=text_choice'
+  assert.equal(providerUrl(base), base)
+  const request = new URL(providerUrl(base, filters))
+  assert.deepEqual(Object.fromEntries(request.searchParams), {
+    limit: '50', types: 'text_choice', categories: 'geography,history',
+    difficulties: 'easy,medium', tags: 'place:france,place:germany',
+  })
+  assert.equal(providerUrl(base, {
+    ...filters, tags: [...filters.tags].reverse(), count: 10, seconds: 30,
+  }), request.href)
+})
+
+test('every active filter group must match, with any selected tag sufficient', async () => {
+  const match = { ...row, tags: ['other', 'place:germany'] }
+  for (const invalid of [
+    row, { ...match, category: 'science' }, { ...match, difficulty: 'hard' },
+    { ...match, tags: 'place:germany' }, { ...match, tags: ['place:germany2'] },
+  ]) {
+    assert.deepEqual(parseCards([invalid], filters), [])
+  }
+  const cards = await fetchCards(url, async () => Response.json([
+    { ...match, category: 'science' }, match,
+    { ...match, tags: ['place:france'], question: { text: 'Another prompt?' } },
+  ]), 1200, filters)
+  assert.deepEqual(cards.map(card => card.prompt), [row.question.text, 'Another prompt?'])
+  assert.equal(parseCards([row], { ...filters, tags: [] }).length, 1)
+})
+
+test('solo validates settings, shares equivalent filters and reserves capacity for default games', async t => {
+  const requests: URL[] = []
+  const server = createServer((req, res) => {
+    requests.push(new URL(req.url!, 'http://localhost'))
+    res.end(JSON.stringify(Array.from({ length: 20 }, (_, index) => ({
+      ...row, tags: ['place:germany'], question: { text: 'City ' + index },
+    }))))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const worker = await unstable_dev('server/index.ts', {
+    local: true, port: 0, persist: false, logLevel: 'error',
+    vars: { TRIVIA_URL: `http://127.0.0.1:${address.port}/v2/questions` },
+    experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
+  })
+  t.after(() => worker.stop())
+  const solo = (settings?: string) => worker.fetch('/api/solo' +
+    (settings === undefined ? '' : '?settings=' + encodeURIComponent(settings)))
+  assert.equal((await solo('{')).status, 400)
+  assert.equal((await solo(JSON.stringify({ ...filters, tags: ['bogus'] }))).status, 400)
+  assert.equal(requests.length, 0)
+
+  const cards = await (await solo(JSON.stringify(filters))).json()
+  assert(Array.isArray(cards) && cards.length > 0)
+  assert.equal(requests[0].searchParams.get('tags'), 'place:france,place:germany')
+  const equivalent = { ...filters, count: 10, tags: [...filters.tags].reverse() }
+  assert.deepEqual(await (await solo(JSON.stringify(equivalent))).json(), cards)
+  assert.equal(requests.length, 1)
+
+  for (const category of ['music', 'science', 'history', 'film_and_tv', 'general_knowledge', 'food_and_drink']) {
+    const response = await solo(JSON.stringify({ ...filters, categories: [category] }))
+    assert.deepEqual(await response.json(), [])
+  }
+  assert.equal(requests.length, 6)
+  assert.deepEqual(await (await solo(JSON.stringify(filters))).json(), cards)
+  assert.deepEqual(await (await solo()).json(), cards)
+  assert.equal(requests.length, 7)
+  assert.equal(requests[6].search, '')
 })
