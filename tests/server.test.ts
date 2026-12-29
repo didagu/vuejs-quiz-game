@@ -4,14 +4,16 @@ import { EventEmitter, once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { unstable_dev } from 'wrangler'
 import type { Command, ServerMessage as Message, Reply, State } from '../shared/protocol.ts'
+import type { QuizEvent } from '../shared/telemetry.ts'
 
-async function fixture(t: TestContext, vars: Record<string, string> = {}) {
+async function fixture(t: TestContext, vars: Record<string, string> = {}, inspect = false) {
   const worker = await unstable_dev('server/index.ts', {
     local: true,
     port: 0,
     vars: { TRIVIA_URL: 'off', ...vars },
     persist: false,
-    logLevel: 'error',
+    inspect,
+    logLevel: inspect ? 'log' : 'error',
     experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
   })
   const sockets: WebSocket[] = []
@@ -469,6 +471,16 @@ test('host settings persist across reconnects and local fallback respects filter
 })
 
 test('short filtered rematches require confirmation and keep completed results until start', async t => {
+  const events: QuizEvent[] = []
+  const received = new EventEmitter()
+  const log = console.log
+  t.mock.method(console, 'log', (message: unknown, ...args: unknown[]) => {
+    if (typeof message !== 'string' || !message.startsWith('{"event":"quiz_')) {
+      return log(message, ...args)
+    }
+    events.push(JSON.parse(message) as QuizEvent)
+    received.emit('event')
+  })
   // Consecutive numbers put one prompt in each mode's pool.
   const TRIVIA_URL = await provider(t, (_, response) => {
     response.setHeader('Content-Type', 'application/json')
@@ -478,10 +490,11 @@ test('short filtered rematches require confirmation and keep completed results u
       correctAnswer: String(i * i), incorrectAnswers: ['6', '8', '10'],
     }))))
   })
-  const connect = await fixture(t, { TRIVIA_URL, REVEAL_MS: '100' })
+  const connect = await fixture(t, { TRIVIA_URL, REVEAL_MS: '100' }, true)
   const host = await connect('new')
   const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
+  assert.match((await host.send({ type: 'start' })).error ?? '', /two online/)
   const guest = await connect(session.code)
   assert((await guest.send({ type: 'join', name: 'Guest' })).session)
   const settings = { count: 10, seconds: 60, categories: ['science'], difficulties: ['easy'], tags: [] }
@@ -515,4 +528,39 @@ test('short filtered rematches require confirmation and keep completed results u
   const prepared = await guest.stateWhen(state => state.available === 10)
   assert.equal(prepared.total, 1)
   assert.equal(prepared.round, 1)
+
+  const signal = AbortSignal.timeout(5_000)
+  while (events.length < 10) await once(received, 'event', { signal })
+  const requests = events.filter(event => event.event === 'quiz_start_requested')
+  assert.equal(requests.length, 4)
+  assert.equal(new Set(requests.map(event => event.attemptId)).size, requests.length)
+  for (const request of requests) {
+    assert.match(request.attemptId, /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/)
+  }
+  const withoutTiming = events.map(({ durationMs, ...event }) => {
+    if (event.event === 'quiz_start_resolved') {
+      assert(durationMs !== undefined && Number.isInteger(durationMs) && durationMs >= 0)
+    } else {
+      assert.equal(durationMs, undefined)
+    }
+    return event
+  })
+  const [rejected, firstStart, shortOffer, replayStart] = requests
+  const providerDeck = { rounds: 1, deckSource: 'provider' }
+  assert.deepEqual(withoutTiming, [
+    rejected,
+    { ...rejected, event: 'quiz_start_resolved', outcome: 'error' },
+    firstStart,
+    { ...firstStart, event: 'quiz_start_resolved', outcome: 'started', ...providerDeck },
+    { ...firstStart, event: 'quiz_finished', rounds: 1 },
+    shortOffer,
+    { ...shortOffer, event: 'quiz_start_resolved', outcome: 'shorter_offered', ...providerDeck },
+    replayStart,
+    { ...replayStart, event: 'quiz_start_resolved', outcome: 'started', ...providerDeck },
+    { ...replayStart, event: 'quiz_finished', rounds: 1 },
+  ])
+  for (const request of requests) {
+    assert.deepEqual(Object.keys(request).sort(), ['attemptId', 'event', 'mode'])
+    assert.equal(request.mode, 'live')
+  }
 })
