@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
-  ArrowLeft, ArrowRight, BookOpen, Brain, Check, Clapperboard, Flag, FlaskConical, Globe,
+  ArrowRight, BookOpen, Brain, Check, Clapperboard, Flag, FlaskConical, Globe,
   GraduationCap, Landmark, Map, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
 } from '@lucide/vue'
 import { categories, defaultSettings, geoPacks, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
@@ -25,17 +25,32 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref<QuizSettings>({ ...props.initial })
-const surface = useTemplateRef<HTMLElement>('surface')
+const surface = useTemplateRef<HTMLDialogElement>('surface')
 const saving = computed(() => props.live && props.busy && !props.offline)
 const disabled = computed(() => props.busy || props.offline)
 
-// Switching layouts changes the native container but keeps the same draft.
-watch(surface, element => {
-  if (!element) return
-  if (element instanceof HTMLDialogElement) element.showModal()
-  else window.scrollTo(0, 0)
-  element.querySelector('h1')?.focus({ preventScroll: true })
-}, { flush: 'post' })
+const section = ref('')
+function closeSection() {
+  if (!section.value) return false
+  section.value = ''
+  return true
+}
+defineExpose({ closeSection })
+
+function cancel() {
+  if (!closeSection() && !saving.value) emit('cancel')
+}
+
+onMounted(() => {
+  surface.value?.showModal()
+  surface.value?.querySelector('h1')?.focus({ preventScroll: true })
+})
+watch(() => props.mobile, async () => {
+  section.value = ''
+  await nextTick()
+  surface.value?.querySelector('h1')?.focus({ preventScroll: true })
+})
+
 const geography = computed(() => draft.value.edition === 'geo')
 const geographyPacks = [
   { key: 'world', icon: Shuffle, description: 'Flags, countries and capitals' },
@@ -118,23 +133,16 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
 </script>
 
 <template>
-  <component :is="mobile ? 'main' : 'dialog'" ref="surface" class="setup" data-testid="quiz-setup"
-    aria-labelledby="setup-title" @cancel.prevent="!saving && emit('cancel')">
-    <div v-if="mobile" class="strip">
-      <button class="bare" data-testid="setup-cancel" :disabled="saving" @click="emit('cancel')"><ArrowLeft/> Back</button>
-      <div class="brand"><img src="/bolt.svg" alt="">QuizBolt</div>
-      <button class="bare" data-testid="setup-reset" :disabled="disabled"
-        @click="reset"><RotateCcw/> Reset</button>
-    </div>
-    <div class="panel">
-      <div class="setup-heading">
-        <h1 id="setup-title" tabindex="-1">{{ live ? 'Room settings' : 'Set up your solo quiz' }}</h1>
-        <template v-if="!mobile">
-          <button class="bare reset" data-testid="setup-reset" :disabled="disabled" @click="reset"><RotateCcw/> Reset</button>
-          <button class="bare dismiss" aria-label="Close settings" :disabled="saving" @click="emit('cancel')"><X/></button>
-        </template>
+  <dialog v-backdrop ref="surface" class="setup" data-testid="quiz-setup"
+    :aria-labelledby="section ? 'sheet-title' : 'setup-title'" @cancel.prevent="cancel">
+    <div v-show="!section" class="panel">
+      <div class="setup-heading sheet-heading">
+        <h1 id="setup-title" tabindex="-1">{{ live ? 'Room settings' : mobile ? 'Custom solo' : 'Set up your solo quiz' }}</h1>
+        <button class="bare reset" data-testid="setup-reset" :disabled="disabled" @click="reset"><RotateCcw/> Reset</button>
+        <button class="bare dismiss" :data-testid="mobile ? 'setup-cancel' : undefined"
+          aria-label="Close settings" :disabled="saving" @click="cancel"><X/></button>
       </div>
-      <div class="setup-body">
+      <div class="setup-body" :class="{ 'sheet-content': mobile && !section }">
         <fieldset :disabled="disabled" :class="{ geography }">
           <section class="editions">
             <h2 v-if="!mobile">Edition</h2>
@@ -162,7 +170,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </button>
             </div>
           </section>
-          <SetupSheet v-if="naija" kind="packs" title="Quick packs" :mobile="mobile" :busy="disabled"
+          <SetupSheet v-if="naija" v-model:active="section" kind="packs" title="Quick packs" :mobile="mobile" :busy="disabled"
             :summary="draft.pack ? ngPacks[draft.pack] : 'No pack selected'">
             <section class="packs">
               <h2 v-if="!mobile">Quick packs <small>Pick a pack or choose your own categories below</small></h2>
@@ -173,7 +181,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </div>
             </section>
           </SetupSheet>
-          <SetupSheet kind="rules" title="Game settings" :mobile="mobile" :busy="disabled" :summary="rulesSummary">
+          <SetupSheet v-model:active="section" kind="rules" title="Game settings" :mobile="mobile" :busy="disabled" :summary="rulesSummary">
             <div class="rules">
               <section>
                 <h2>Questions</h2>
@@ -201,7 +209,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </section>
             </div>
           </SetupSheet>
-          <SetupSheet v-if="!geography" kind="categories" title="Categories" :mobile="mobile" :busy="disabled" :summary="categorySummary">
+          <SetupSheet v-if="!geography" v-model:active="section" kind="categories" title="Categories" :mobile="mobile" :busy="disabled" :summary="categorySummary">
             <section>
               <h2 v-if="!mobile">Categories <small>Pick one or more</small></h2>
               <small v-else>Pick one or more. {{ naija ? 'Choosing categories replaces your pack.' : '' }}</small>
@@ -216,7 +224,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </div>
             </section>
           </SetupSheet>
-          <SetupSheet v-if="!naija && !geography" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
+          <SetupSheet v-if="!naija && !geography" v-model:active="section" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
             :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
             <section class="topics">
               <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
@@ -254,38 +262,39 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
         </div>
       </div>
     </div>
-  </component>
+  </dialog>
 </template>
 
 <style scoped>
-:global(html:has(dialog.setup[open])) { overflow: hidden }
-dialog.setup {
-  width: min(1000px, 94vw); max-width: none; max-height: none; padding: 0; overflow: hidden;
-}
-dialog.setup::backdrop { background: #211d3199; backdrop-filter: blur(3px) }
-dialog .panel {
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 56px);
-  border: 0; padding: 0; box-shadow: none; animation: none;
-}
-dialog .setup-heading, dialog .setup-footer { padding: 15px 28px }
-dialog .setup-heading { display: flex; align-items: center; gap: 20px; border-bottom: 2px solid var(--ink) }
-dialog h1 { font-size: 1.75rem; margin-right: auto }
-.reset { font-size: .9rem }
-.reset svg { width: 18px }
-.dismiss { width: 44px; border-radius: 50% }
-.dismiss:enabled:hover, .reset:enabled:hover { background: var(--paper) }
-dialog .setup-body { overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px 28px; scroll-padding-block: 16px }
-dialog .setup-footer { border-top: 2px solid var(--ink); background: var(--paper); padding-bottom: 20px }
-dialog .notice { border-radius: 10px; font-size: .9rem; margin: 0 0 12px }
-dialog .actions { margin: 0; flex-wrap: nowrap }
-dialog .actions button { padding: .6rem 1.2rem; min-width: 0; white-space: nowrap }
-dialog .actions .mint { min-width: 10rem }
-.cancel { margin-right: auto }
-.summary { font-size: .87rem; line-height: 1.3; font-weight: 700; text-align: right }
-@media (max-height: 700px) {
-  dialog .panel { max-height: calc(100dvh - 32px) }
-  dialog .setup-heading { padding-block: 7px }
-  dialog .setup-footer { padding-block: 10px 15px }
+@media not ((max-width: 850px) or ((pointer: coarse) and (max-height: 500px))) {
+  dialog.setup {
+    width: min(1000px, 94vw); max-width: none; max-height: none; padding: 0; overflow: hidden;
+  }
+  dialog.setup::backdrop { background: #211d3199; backdrop-filter: blur(3px) }
+  dialog .panel {
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 56px);
+    border: 0; padding: 0; box-shadow: none; animation: none;
+  }
+  dialog .setup-heading, dialog .setup-footer { padding: 15px 28px }
+  dialog .setup-heading { display: flex; align-items: center; gap: 20px; border-bottom: 2px solid var(--ink) }
+  dialog h1 { font-size: 1.75rem; margin-right: auto }
+  .reset { font-size: .9rem }
+  .reset svg { width: 18px }
+  .dismiss { width: 44px; border-radius: 50% }
+  .dismiss:enabled:hover, .reset:enabled:hover { background: var(--paper) }
+  dialog .setup-body { overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px 28px; scroll-padding-block: 16px }
+  dialog .setup-footer { border-top: 2px solid var(--ink); background: var(--paper); padding-bottom: 20px }
+  dialog .notice { border-radius: 10px; font-size: .9rem; margin: 0 0 12px }
+  dialog .actions { margin: 0; flex-wrap: nowrap }
+  dialog .actions button { padding: .6rem 1.2rem; min-width: 0; white-space: nowrap }
+  dialog .actions .mint { min-width: 10rem }
+  .cancel { margin-right: auto }
+  .summary { font-size: .87rem; line-height: 1.3; font-weight: 700; text-align: right }
+  @media (max-height: 700px) {
+    dialog .panel { max-height: calc(100dvh - 32px) }
+    dialog .setup-heading { padding-block: 7px }
+    dialog .setup-footer { padding-block: 10px 15px }
+  }
 }
 fieldset, .rules { display: grid; gap: 1.4rem; min-width: 0 }
 fieldset { margin: 0; padding: 0; border: none; grid-template-columns: 1fr 1.3fr; gap: 1.4rem }
@@ -326,15 +335,14 @@ input { padding: .55rem 1rem .55rem 2.8rem }
 .chips svg { width: 16px; height: 16px }
 .actions { justify-content: flex-end; gap: 1rem }
 button:disabled { opacity: .65 }
-@media(max-width: 850px) {
-  .setup { width: min(92%, 540px); margin: 0 auto; padding: 9px 0 max(20px, env(safe-area-inset-bottom)) }
-  .strip { margin-bottom: 10px }
-  .strip .brand { font-size: 23px; letter-spacing: -.06em }
-  .strip button { gap: 5px; font-size: 13px; min-height: 44px }
-  .strip button svg { width: 17px }
-  .panel { padding: 16px; border-width: 2px; border-radius: 22px; box-shadow: 3px 4px var(--ink) }
-  h1 { font-size: 27px }
-  fieldset { grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 14px 0 }
+@media (max-width: 850px), (pointer: coarse) and (max-height: 500px) {
+  .panel { display: contents; animation: none }
+  h1 { font-size: clamp(19px, 5.9vw, 24px); margin-right: auto }
+  .setup-heading .reset { width: auto; gap: 5px; font-size: 13px }
+  .reset svg { width: 17px }
+  .setup-footer { flex: none }
+  .notice { margin: 0 0 10px; border-radius: 10px; font-size: .9rem }
+  fieldset { grid-template-columns: minmax(0, 1fr); gap: 14px }
   .editions .row {
     max-width: none; background: var(--paper); border: 2px solid; border-radius: 15px;
     display: grid; grid-template-columns: 1fr .91fr 1.34fr; padding: 3px; gap: 2px;
@@ -367,10 +375,7 @@ button:disabled { opacity: .65 }
   }
   .geo-packs button:first-child .pack-art { width: clamp(56px, 10svh, 74px) }
   .geo-packs small { font: 600 12px/1.3 'DM Sans Variable', sans-serif; letter-spacing: normal }
-  .actions {
-    position: sticky; bottom: 0; z-index: 1; margin: 0 -6px -10px; padding: 0 6px 10px;
-    background: #fffefa; gap: 10px;
-  }
+  .actions { margin: 0; gap: 10px }
   .actions button { width: 100%; min-width: 0; min-height: 52px; padding: .55rem; font: 800 18px var(--display) }
   .actions svg { width: 21px }
   .rules { gap: 18px }
@@ -386,11 +391,7 @@ button:disabled { opacity: .65 }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media(max-width: 365px), (max-width: 850px) and (max-height: 715px) {
-  .setup { width: 94%; padding-top: 4px }
-  .strip { margin-bottom: 5px }
-  .panel { padding: 12px }
-  h1 { font-size: 24px }
-  fieldset { margin: 11px 0; gap: 11px }
+  fieldset { gap: 11px }
   .geo-packs button { font-size: 13px }
   .geo-packs button:first-child .pack-art { width: 55px }
   .editions button, .rules button { font-size: 12px }
