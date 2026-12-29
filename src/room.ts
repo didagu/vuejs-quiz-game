@@ -14,6 +14,7 @@ export function useRoom() {
   } catch {
     saveSession()
   }
+  // The first snapshot confirms the current room phase, including on reconnect.
   const offline = computed(() => !!session.value && !online.value)
   const clock = ref(0)
   let offset = 0
@@ -69,7 +70,6 @@ export function useRoom() {
       if (socket !== connection) return
       const message: ServerMessage = JSON.parse(event.data)
       if (message.type === 'ack') {
-        busy.value = false
         error.value = message.error ?? ''
         if (handshaking) {
           handshaking = false
@@ -81,9 +81,9 @@ export function useRoom() {
             session.value = message.session
             saveSession(message.session)
           }
-          online.value = true
           retryDelay = 250
         } else {
+          busy.value = false
           const configured = onConfigured
           onConfigured = undefined
           if (!message.error) configured?.()
@@ -94,6 +94,10 @@ export function useRoom() {
         offset = state.now - performance.now()
         clock.value = state.now
         room.value = state
+        if (!online.value) {
+          online.value = true
+          busy.value = false
+        }
       }
     })
     connection.addEventListener('close', ({ code }) => {
@@ -144,7 +148,7 @@ export function useRoom() {
     if (room.value) send({ type: 'answer', roundId: room.value.roundId, choice })
   }
   function leave() {
-    if (socket?.readyState === WebSocket.OPEN && online.value) socket.send(JSON.stringify({ type: 'leave' }))
+    if (socket?.readyState === WebSocket.OPEN && session.value) socket.send(JSON.stringify({ type: 'leave' }))
     reset()
     error.value = ''
   }

@@ -2,7 +2,6 @@
 import { computed, ref, useTemplateRef, watchPostEffect } from 'vue'
 import { ArrowRight, Check, Timer, X } from '@lucide/vue'
 import type { State } from '../shared/protocol.ts'
-import { geoPacks } from '../shared/settings.ts'
 
 const props = defineProps<{
   game: State
@@ -94,20 +93,9 @@ const progress = computed(() => {
       <p>{{ game.explanation }}</p>
       <button class="mint wide" @click="details?.close()">Close</button>
     </dialog>
-    <small v-if="game.question.source" class="credit">
-      <template v-if="reveal && game.reference?.startsWith('https://')">
-        <a :href="game.reference" target="_blank" rel="noopener noreferrer">View question source</a>
-        <template v-if="game.question.source === 'geography' && game.question.category !== geoPacks.nigeria">
-          · <a href="https://github.com/mledoze/countries" target="_blank" rel="noopener">Countries</a>
-          (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>)
-        </template>
-      </template>
-      <template v-else-if="game.question.source === 'trivia'">
-        <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
-        (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>).
-        Adapted and shuffled.
-      </template>
-      <template v-else>{{ game.question.source === 'geography' ? 'Geography' : 'Naija edition' }}</template>
+    <small v-if="game.question.source === 'geography' || game.question.source === 'naija'" class="credit">
+      <a v-if="reveal && game.reference?.startsWith('https://')" :href="game.reference"
+        target="_blank" rel="noopener noreferrer">View question source</a>
     </small>
   </div>
 </template>
@@ -163,7 +151,7 @@ h1 { font-size: clamp(26px, 3.6svh, 34px); line-height: 1.1 }
 }
 .advance { position: absolute; top: 2px; right: 0; font-size: 15px; min-height: 44px; padding: 5px 12px }
 .advance svg { width: 18px }
-.credit { margin-top: 6px; font-size: 13px; line-height: 1.3 }
+.credit { margin-top: 6px; font-size: 13px; line-height: 1.3; min-height: 1.3em }
 @media (max-height: 810px) {
   .question { --gap: 13px; --note-size: 15px; --note-height: 19px }
   .answers { gap: 11px }

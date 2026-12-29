@@ -3,20 +3,21 @@ import { ref } from 'vue'
 import { Check, Settings, Timer } from '@lucide/vue'
 
 const timed = defineModel<boolean>('timed', { required: true })
+defineProps<{ disabled: boolean }>()
 const dialog = ref<HTMLDialogElement>()
 </script>
 
 <template>
-  <button class="small" aria-label="Settings" data-testid="settings" @click="dialog?.showModal()">
+  <button class="small" aria-label="Settings" data-testid="settings" :disabled="disabled" @click="dialog?.showModal()">
     <Settings/><span>Settings</span>
   </button>
   <dialog ref="dialog" aria-labelledby="settings-title">
-    <h2 id="settings-title">Game settings</h2>
+    <h2 id="settings-title">Quick Play settings</h2>
     <label class="setting">
       <Timer/> Quick Play timer
       <input type="checkbox" v-model="timed" data-testid="solo-timer">
     </label>
-    <p>Set a 15-second limit for each Quick Play question. Take as long as you like to read each answer.</p>
+    <p>Set a 15-second limit for each Quick Play question. Custom solo and rooms have their own timers.</p>
     <button class="mint wide" data-testid="done" @click="dialog?.close()"><Check/> Done</button>
   </dialog>
 </template>

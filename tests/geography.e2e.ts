@@ -235,7 +235,12 @@ async function multiplayer(host: Page, guest: Page) {
   for (const page of [host, guest]) assert.match(await page.getByTestId('finished').innerText(), /Ada wins/)
   for (const state of [...a.states, ...b.states]) {
     if (state.phase === 'reveal') continue
-    assert.doesNotMatch(JSON.stringify(state), /"(correct|explanation|reference|answer|cards|wrong)":/)
+    const { review, ...rest } = state
+    if (state.phase === 'finished') {
+      assert.equal(review?.length, state.total)
+      assert.ok(review?.every(item => item.answer && item.explanation && item.reference?.startsWith('https://')))
+    } else assert.equal(review, undefined)
+    assert.doesNotMatch(JSON.stringify(rest), /"(correct|explanation|reference|answer|cards|wrong)":/)
     assert.ok(state.players.every(player => !('choice' in player)))
   }
   const hostScore = Number(await host.getByTestId('score').innerText())

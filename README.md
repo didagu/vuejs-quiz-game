@@ -19,13 +19,17 @@ Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its
 - **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
 - **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
 
-During a round, use **More** to read an explanation that needs extra space. On phones, **Scores** opens the standings while the quiz continues. The leaderboard is shown in full in the lobby and at the end.
+In the lobby, select **Copy** to share your code. If copying fails, select the code manually. The player list scrolls separately so the host can reach Start. During a round, **More** expands long explanations. On phones, **Scores** shows the remaining time and a shortcut back to play. Browser Back and Leave ask before discarding an active quiz. The room clock continues.
+
+Live results include the standings and **Review answers** with the correct answers, full explanations and any fact links. Guests can leave directly or wait for the host. Starting a rematch replaces this review with a shared three-second countdown.
+
+Find **About**, **Credits** and **Contact** below the mode picker and on results. How to play also links to Credits. Feedback and correction requests use [public GitHub issues](https://github.com/didagu/quizbolt/issues/new). Omit personal information and room codes.
 
 ## Custom quizzes
 
-On desktop, Custom solo and the host’s Customize quiz open a dialog. Scroll the options while Cancel and Play quiz or Apply settings stay in view. Escape closes the dialog, clearing an active topic search first. On phones, settings open in individual sheets.
+On desktop, Custom solo and the host’s quiz editor open a dialog. Scroll the options while Cancel and Play quiz or Apply settings stay in view. Escape closes the dialog, clearing an active topic search first. On phones, settings open in individual sheets.
 
-Choose **Custom solo** from the home screen or **Customize quiz** as the host in a lobby or after a game. Choose 5, 10, 15 or 20 questions and 10, 15, 30 or 60 seconds per question. Solo also supports untimed play. The last submitted solo settings stay in this browser. Quick Play keeps its own timer preference.
+Choose **Custom solo** from the home screen or **Edit quiz** as the host in a lobby (**Customize quiz** after a game). Choose 5, 10, 15 or 20 questions and 10, 15, 30 or 60 seconds per question. Solo also supports untimed play. The last submitted solo settings stay in this browser. Quick Play keeps its own timer preference.
 
 Pick any combination of difficulties, categories and up to three topics. Each question must match at least one selection in every active group. For example, Science with Easy and Medium and the Physics topic gives easy or medium science questions tagged Physics. Reset clears all filters.
 
@@ -35,7 +39,7 @@ The app checks the actual deck before play. A shorter offer counts matching card
 
 ## Geography
 
-Choose **Custom solo** or **Customize quiz** in a room, then **Geography**. The default **World mix** combines all three world question types, even in a five-question game. You can also practise one type at a time.
+Choose **Custom solo** or **Edit quiz** in a lobby, then **Geography**. The default **World mix** combines all three world question types, even in a five-question game. You can also practise one type at a time.
 
 | Pack | What you see | What you pick |
 | --- | --- | --- |
@@ -48,7 +52,7 @@ The world packs cover 156 countries across solo and live play. Each country belo
 
 ## Naija Edition
 
-Select **Custom solo** or **Customize quiz** in a room, then choose **Naija**. Pick one of five packs or combine categories. The timer, length and difficulty controls work in both editions. Switching editions clears incompatible categories, topics and packs. Quick Play still uses Global.
+Select **Custom solo** or **Edit quiz** in a lobby, then choose **Naija**. Pick one of five packs or combine categories. The timer, length and difficulty controls work in both editions. Switching editions clears incompatible categories, topics and packs. Quick Play still uses Global.
 
 | Pack | What to expect |
 | --- | --- |
@@ -66,7 +70,7 @@ Every answer reveal includes a source. See the research notes for [everyday cult
 
 ## Global questions and licensing
 
-QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license on each imported card. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to disable the external provider for Global games.
+QuizBolt uses [The Trivia API](https://the-trivia-api.com/docs/) for English multiple-choice questions. The [free license](https://the-trivia-api.com/pricing/) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). QuizBolt formats categories and text, shuffles choices and shows the source and license in Credits. Commercial use requires separate permission or a different question source. External questions are not individually screened for children. Set `TRIVIA_URL=off` in a local `.dev.vars` file to disable the external provider for Global games.
 
 The searchable topic list uses English names and slugs from [The Trivia API tag registry](https://the-trivia-api.com/v2/tag-registry) under the same license. The local snapshot in `shared/topics.json` omits the ten separate category tags. New provider topics require a snapshot update.
 
@@ -87,9 +91,10 @@ DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
 DEMO_CHROME_CHANNEL=chrome npm run test:layout
 DEMO_CHROME_CHANNEL=chrome npm run test:setup
+DEMO_CHROME_CHANNEL=chrome npm run test:ux
 ```
 
-The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and reveal-only citations. It saves screenshots under `evidence/naija`.
+The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and citations on reveals and results. It saves screenshots under `evidence/naija`.
 
 The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 
@@ -130,6 +135,6 @@ Cloudflare updates counters asynchronously. These controls reduce bursts, but ea
 
 ### Free quota estimate
 
-A five-round game with four players, each answering once per question, opens four WebSockets. Without reconnects it sends four seat requests, one start and twenty answers. At most ten game alarms fire during normal play, plus cleanup. The countdown runs in the browser. Static assets are free. The service writes one room snapshot per accepted change and also updates its alarm.
+A five-round game with four players, each answering once per question, opens four WebSockets. Without reconnects it sends four seat requests, one start and twenty answers. At most ten game alarms fire during normal play, plus cleanup and one additional alarm for each rematch countdown. Browsers display the remaining time from the shared server deadline. Static assets are free. The service writes one room snapshot per accepted change and also updates its alarm.
 
 [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) includes 100,000 dynamic requests daily and 10 ms of CPU per invocation. [Durable Objects Free](https://developers.cloudflare.com/durable-objects/platform/pricing/) includes 100,000 requests, 13,000 GB-seconds, 5 million SQLite rows read and 100,000 rows written daily. Incoming WebSocket messages count at 20:1 for request billing. A continuously active 95-second match at 128 MB would use about 12 GB-seconds before lobby time. Hibernation can reduce that. These are estimates, not measured billing. Exceeding a free quota can interrupt games until reset.
