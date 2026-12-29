@@ -4,6 +4,7 @@ import { defaultSettings, isFiltered, parseSettings, type QuizSettings } from '.
 import { cardKey, mixDeck } from '../shared/sample.ts'
 import { deck } from './questions.ts'
 import { logQuizEvent } from './telemetry.ts'
+import { takeMessage, type MessageWindow } from './limits.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
 import type { Card, Player, Reply, State } from '../shared/protocol.ts'
 
@@ -27,7 +28,7 @@ interface Room {
   deadline: number
   expiresAt: number
 }
-interface Connection { id: string; code: string; create: boolean }
+interface Connection { id: string; code: string; create: boolean; window?: MessageWindow }
 interface Timing extends BankEnv { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
 type Message = Record<string, unknown>
 
@@ -218,8 +219,13 @@ export class QuizRoom extends DurableObject<Timing> {
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
-    const data = parse(raw)
     const socket: Connection = ws.deserializeAttachment()
+    if (!takeMessage(socket, Date.now())) {
+      ws.close(1008, 'Too many messages. Please reconnect.')
+      return
+    }
+    ws.serializeAttachment(socket)
+    const data = parse(raw)
     const ack = (reply: Reply) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ack', ...reply }))
     }

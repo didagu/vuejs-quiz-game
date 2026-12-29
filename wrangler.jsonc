@@ -12,6 +12,11 @@
     "directory": "./dist",
     "run_worker_first": ["/ws/*", "/api/*"]
   },
+  "ratelimits": [
+    { "name": "ROOM_CREATION", "namespace_id": "817201", "simple": { "limit": 12, "period": 60 } },
+    { "name": "SOLO_DECKS", "namespace_id": "817202", "simple": { "limit": 60, "period": 60 } },
+    { "name": "PLAYER_REQUESTS", "namespace_id": "817203", "simple": { "limit": 240, "period": 60 } }
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "QuizRoom" },
