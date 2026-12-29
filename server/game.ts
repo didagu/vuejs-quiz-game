@@ -3,6 +3,8 @@ import { getCards, type BankEnv } from './bank.ts'
 import { defaultSettings, isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
 import { mixDeck, promptKey } from '../shared/sample.ts'
 import { deck } from './questions.ts'
+import { logQuizEvent } from './telemetry.ts'
+import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
 import type { Card, Player, Reply, State } from '../shared/protocol.ts'
 
 interface Member extends Player {
@@ -19,6 +21,7 @@ interface Room {
   settings?: QuizSettings
   prepared?: { cards: Card[]; recent: string[] }
   phase: State['phase']
+  attemptId?: string
   round: number
   roundId: string
   deadline: number
@@ -114,11 +117,15 @@ export class QuizRoom extends DurableObject<Timing> {
 
   private save(room?: Room) {
     const storage = this.ctx.storage
-    if (!room?.players.length) {
-      storage.kv.delete('room')
-      return storage.deleteAlarm()
+    // Consume the attempt with the persisted finish so later room activity cannot log it twice.
+    const finishedAttempt = room?.phase === 'finished' ? room.attemptId : undefined
+    if (room && finishedAttempt) delete room.attemptId
+    if (room?.players.length) storage.kv.put('room', room)
+    else storage.kv.delete('room')
+    if (room && finishedAttempt) {
+      logQuizEvent({ event: 'quiz_finished', attemptId: finishedAttempt, mode: 'live', rounds: room.cards.length })
     }
-    storage.kv.put('room', room)
+    if (!room?.players.length) return storage.deleteAlarm()
     const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity)
     return Number.isFinite(next) ? storage.setAlarm(next) : storage.deleteAlarm()
   }
@@ -240,60 +247,87 @@ export class QuizRoom extends DurableObject<Timing> {
     const member = room.players.find(p => p.socketId === socket.id)
     if (!member) return finish(room, { error: 'Join the room first.' })
     if (room.host !== member.id) return finish(room, { error: 'Only the host can configure or start the game.' })
-    if (room.phase !== 'lobby' && room.phase !== 'finished') return finish(room, { error: 'The game is running.' })
-    if (this.preparing) {
+
+    const attempt = configuring ? undefined : { attemptId: crypto.randomUUID(), mode: 'live' } as const
+    const requestedAt = Date.now()
+    if (attempt) logQuizEvent({ event: 'quiz_start_requested', ...attempt })
+    let outcome: NonNullable<QuizEvent['outcome']> = 'error'
+    let resolvedCards: Card[] | undefined
+    try {
+      if (room.phase !== 'lobby' && room.phase !== 'finished') return finish(room, { error: 'The game is running.' })
+      if (this.preparing) {
+        await this.preparing
+        return ack({ error: 'A quiz is already being prepared. Try again.' })
+      }
+      if (!configuring && room.players.filter(p => p.online).length < 2) {
+        return finish(room, { error: 'At least two online players are needed.' })
+      }
+      const settings = configuring ? parseSettings(data.settings, true) : room.settings ?? defaultSettings(true)
+      if (!settings) return finish(room, { error: 'Invalid game settings.' })
+
+      if (attempt && room.prepared) {
+        this.startPrepared(room, room.prepared, attempt.attemptId)
+        await finish(room, {})
+        resolvedCards = room.cards
+        outcome = 'started'
+        return
+      }
+
+      if (advanced) {
+        const saved = this.save(room)
+        this.publish(room)
+        this.ctx.waitUntil(saved)
+      }
+      // Other room events can proceed while the question bank responds. Only the
+      // same host seat and socket may commit the result to the same game state.
+      this.preparing = getCards(this.env, 'live', settings).then(async remote => {
+        const current = this.load(true)
+        if (!current || current.host !== member.id || ws.readyState !== WebSocket.OPEN ||
+            !current.players.some(p => p.id === member.id && p.socketId === socket.id && p.online)) {
+          return ack({ error: 'The host changed while preparing the quiz. Try again.' })
+        }
+        if (current.phase !== room.phase || current.roundId !== room.roundId) {
+          return ack({ error: 'The game changed while preparing the quiz. Try again.' })
+        }
+        if (!configuring && current.players.filter(p => p.online).length < 2) {
+          return ack({ error: 'At least two online players are needed.' })
+        }
+        // Previewing different filters must not consume the room's history.
+        const recent = [...(current.recent ?? current.cards.map(card => promptKey(card.prompt)))]
+        const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
+        if (!cards.length) {
+          outcome = 'no_matches'
+          return ack({ error: 'No matching questions available. Try broader filters.' })
+        }
+        current.settings = settings
+        current.prepared = { cards, recent }
+        if (!attempt) return finish(current, {})
+        if (cards.length < settings.count) {
+          await finish(current, { error: `Only ${cards.length} available. Start again to play this shorter game.` }, true)
+          outcome = 'shorter_offered'
+        } else {
+          this.startPrepared(current, current.prepared, attempt.attemptId)
+          await finish(current, {})
+          outcome = 'started'
+        }
+        resolvedCards = cards
+      }).finally(() => {
+        this.preparing = undefined
+      })
       await this.preparing
-      return ack({ error: 'A quiz is already being prepared. Try again.' })
-    }
-    if (!configuring && room.players.filter(p => p.online).length < 2) {
-      return finish(room, { error: 'At least two online players are needed.' })
-    }
-    const settings = configuring ? parseSettings(data.settings, true) : room.settings ?? defaultSettings(true)
-    if (!settings) return finish(room, { error: 'Invalid game settings.' })
-
-    if (!configuring && room.prepared) {
-      this.startPrepared(room, room.prepared)
-      return finish(room, {})
-    }
-
-    if (advanced) {
-      const saved = this.save(room)
-      this.publish(room)
-      this.ctx.waitUntil(saved)
-    }
-    // Other room events can proceed while the question bank responds. Only the
-    // same host seat and socket may commit the result to the same game state.
-    this.preparing = getCards(this.env, 'live', settings).then(remote => {
-      const current = this.load(true)
-      if (!current || current.host !== member.id || ws.readyState !== WebSocket.OPEN ||
-          !current.players.some(p => p.id === member.id && p.socketId === socket.id && p.online)) {
-        return ack({ error: 'The host changed while preparing the quiz. Try again.' })
+    } finally {
+      if (attempt) {
+        logQuizEvent({
+          event: 'quiz_start_resolved', ...attempt, outcome, durationMs: Date.now() - requestedAt,
+          rounds: resolvedCards?.length,
+          deckSource: resolvedCards ? quizDeckSource(resolvedCards) : undefined,
+        })
       }
-      if (current.phase !== room.phase || current.roundId !== room.roundId) {
-        return ack({ error: 'The game changed while preparing the quiz. Try again.' })
-      }
-      if (!configuring && current.players.filter(p => p.online).length < 2) {
-        return ack({ error: 'At least two online players are needed.' })
-      }
-      // Previewing different filters must not consume the room's history.
-      const recent = [...(current.recent ?? current.cards.map(card => promptKey(card.prompt)))]
-      const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
-      if (!cards.length) return ack({ error: 'No matching questions available. Try broader filters.' })
-      current.settings = settings
-      current.prepared = { cards, recent }
-      if (configuring) return finish(current, {})
-      if (cards.length < settings.count) {
-        return finish(current, { error: `Only ${cards.length} available. Start again to play this shorter game.` }, true)
-      }
-      this.startPrepared(current, current.prepared)
-      return finish(current, {})
-    }).finally(() => {
-      this.preparing = undefined
-    })
-    return this.preparing
+    }
   }
 
-  private startPrepared(room: Room, prepared: NonNullable<Room['prepared']>) {
+  private startPrepared(room: Room, prepared: NonNullable<Room['prepared']>, attemptId: string) {
+    room.attemptId = attemptId
     room.cards = prepared.cards
     room.recent = prepared.recent
     delete room.prepared

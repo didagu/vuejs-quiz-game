@@ -71,6 +71,16 @@ The catalogue tests check every Naija prompt, fact key, option set, citation for
 
 The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 
+## Playtest logs
+
+Open **Workers & Pages → quizbolt → Observability** in Cloudflare after the deployment. Search for `quiz_start_requested`, `quiz_start_resolved`, or `quiz_finished`. Search for an `attemptId` to see the events for one start. When running Wrangler locally, the same events appear as JSON in the terminal.
+
+- **Requested** counts Quick Play, Custom solo, and host Start actions separately. Merely opening or applying room settings does not count.
+- **Resolved** reports whether the attempt started, offered a shorter quiz, found no matches, or failed. When a deck is available, the event can include the available round count and whether the cards came from the provider, local decks, or both. This measures question preparation after pressing Play.
+- **Finished** counts a completed quiz once per solo attempt or multiplayer match. A shorter live offer needs another host Start. For solo, accepting a shorter offer keeps the original attempt ID.
+
+Solo events are sent from the browser on a best-effort basis and can be lost if the tab closes or the connection fails. For family playtests, treat the counts as approximate. The events omit player names, room codes, session tokens, question text, and answers. Routine request logs are disabled because WebSocket URLs contain room codes.
+
 ## Releases
 
 The [GitHub Actions workflow](.github/workflows/quizbolt.yml) runs tests, type checks, a Vite build and a Wrangler dry run on pull requests. Only the current commit on `master` can publish after verification. Production deployments run one at a time. The workflow checks that the public homepage references the expected JavaScript bundle.

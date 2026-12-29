@@ -1,5 +1,6 @@
 import { parseSettings, type QuizSettings } from '../shared/settings.ts'
 import { QuizRoom } from './game.ts'
+import { receiveSoloTelemetry } from './telemetry.ts'
 
 import { getCards, type BankEnv } from './bank.ts'
 export { QuestionBank } from './bank.ts'
@@ -18,6 +19,7 @@ function newCode() {
 export default {
   fetch(request: Request, env: Env) {
     const url = new URL(request.url)
+    if (url.pathname === '/api/telemetry') return receiveSoloTelemetry(request, url.origin)
     if (url.pathname === '/api/solo' && request.method === 'GET') {
       const raw = url.searchParams.get('settings')
       let settings: QuizSettings | undefined
