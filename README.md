@@ -23,6 +23,8 @@ During a round, use **More** to read an explanation that needs extra space. On p
 
 ## Custom quizzes
 
+On desktop, Custom solo and the host’s Customize quiz open a dialog. Scroll the options while Cancel and Play quiz or Apply settings stay in view. Escape closes the dialog, clearing an active topic search first. On phones, settings open in individual sheets.
+
 Choose **Custom solo** from the home screen or **Customize quiz** as the host in a lobby or after a game. Choose 5, 10, 15 or 20 questions and 10, 15, 30 or 60 seconds per question. Solo also supports untimed play. The last submitted solo settings stay in this browser. Quick Play keeps its own timer preference.
 
 Pick any combination of difficulties, categories and up to three topics. Each question must match at least one selection in every active group. For example, Science with Easy and Medium and the Physics topic gives easy or medium science questions tagged Physics. Reset clears all filters.
@@ -84,6 +86,7 @@ DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
 DEMO_CHROME_CHANNEL=chrome npm run test:layout
+DEMO_CHROME_CHANNEL=chrome npm run test:setup
 ```
 
 The catalogue tests check every Naija prompt, fact key, option set, citation format, category, filter and answer mapping. They play all four choices for every question. Source checks are a separate editorial step and do not fetch third-party pages in CI. The Naija browser suite plays mobile solo and two-player matches, including rematches, reconnects, scores and reveal-only citations. It saves screenshots under `evidence/naija`.
