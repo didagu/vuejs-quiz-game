@@ -5,12 +5,14 @@ import type { State, ServerMessage } from '../shared/protocol.ts'
 import { promptKey } from '../shared/sample.ts'
 import { questions } from './naija-source.ts'
 import { ngPacks } from '../shared/settings.ts'
+import { closeSetupSheet, openSetupSheet, verifyMobileRules } from './setup-sheets.ts'
 
 const url = process.env.DEMO_URL ?? 'http://127.0.0.1:5173'
 const output = 'evidence/naija'
 const viewport = { width: 1440, height: 1000 }
 const errors: string[] = []
-const music = new Map(questions.filter(row => row.pack === 'music').map(row => [row.prompt, row]))
+// The music pack spans the whole category, including releases in the '90s pack.
+const music = new Map(questions.filter(row => row.category === 'music').map(row => [row.prompt, row]))
 
 async function capture(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready.then(() => window.scrollTo(0, 0)))
@@ -20,22 +22,54 @@ async function capture(page: Page, name: string) {
 
 async function configure(page: Page, live: boolean) {
   await page.getByTestId(live ? 'custom-live' : 'custom-solo').click()
-  await page.getByTestId('category-science').click()
+  const mobile = await page.evaluate(() => matchMedia('(max-width: 850px)').matches)
+  const categorySheet = mobile ? await openSetupSheet(page, 'categories') : undefined
+  await (categorySheet ?? page).getByTestId('category-science').click()
+  if (categorySheet) await closeSetupSheet(categorySheet)
+
   await page.getByTestId('edition-ng').click()
   assert.equal(await page.getByTestId('topic-search').count(), 0)
-  assert.equal(await page.getByTestId('category-any').getAttribute('aria-pressed'), 'true')
-  await page.getByTestId('pack-general').click()
+  if (mobile) assert.equal(await page.getByTestId('setup-topics').count(), 0)
+  const anyCategory = mobile ? await openSetupSheet(page, 'categories') : undefined
+  assert.equal(await (anyCategory ?? page).getByTestId('category-any').getAttribute('aria-pressed'), 'true')
+  if (anyCategory) await closeSetupSheet(anyCategory)
+  const generalPack = mobile ? await openSetupSheet(page, 'packs') : undefined
+  await (generalPack ?? page).getByTestId('pack-general').click()
+  if (generalPack) await closeSetupSheet(generalPack)
+
   await page.getByTestId('edition-global').click()
-  await page.getByTestId('topic-search').waitFor()
+  const topics = mobile ? await openSetupSheet(page, 'topics') : undefined
+  await (topics ?? page).getByTestId('topic-search').waitFor()
   assert.equal(await page.getByTestId('pack-general').count(), 0)
+  if (topics) await closeSetupSheet(topics)
   await page.getByTestId('edition-ng').click()
-  assert.equal(await page.getByTestId('pack-general').getAttribute('aria-pressed'), 'false')
-  await page.getByTestId('category-screen').click()
-  await page.getByTestId('pack-music').click()
-  assert.equal(await page.getByTestId('category-screen').getAttribute('aria-pressed'), 'false')
-  await page.getByTestId('count-5').click()
-  await page.getByTestId(live ? 'seconds-30' : 'seconds-0').click()
-  await capture(page, live ? 'host-setup' : 'mobile-setup')
+  const resetPacks = mobile ? await openSetupSheet(page, 'packs') : undefined
+  assert.equal(await (resetPacks ?? page).getByTestId('pack-general').getAttribute('aria-pressed'), 'false')
+  if (resetPacks) await closeSetupSheet(resetPacks)
+
+  const screenCategory = mobile ? await openSetupSheet(page, 'categories') : undefined
+  await (screenCategory ?? page).getByTestId('category-screen').click()
+  if (screenCategory) await closeSetupSheet(screenCategory)
+  const musicPack = mobile ? await openSetupSheet(page, 'packs') : undefined
+  await (musicPack ?? page).getByTestId('pack-music').click()
+  if (musicPack) await closeSetupSheet(musicPack)
+  const resetCategories = mobile ? await openSetupSheet(page, 'categories') : undefined
+  assert.equal(await (resetCategories ?? page).getByTestId('category-screen').getAttribute('aria-pressed'), 'false')
+  if (resetCategories) await closeSetupSheet(resetCategories)
+
+  if (mobile) await capture(page, 'mobile-setup')
+  const rules = mobile ? await openSetupSheet(page, 'rules') : undefined
+  const seconds = live ? 30 : 0
+  await (rules ?? page).getByTestId('count-5').click()
+  await (rules ?? page).getByTestId('seconds-' + seconds).click()
+  if (rules) {
+    await closeSetupSheet(rules)
+    const reopenedRules = await verifyMobileRules(page, seconds)
+    await capture(page, 'mobile-rules')
+    await closeSetupSheet(reopenedRules)
+  } else {
+    await capture(page, 'host-setup')
+  }
   await page.getByTestId('setup-submit').click()
 }
 
