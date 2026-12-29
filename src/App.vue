@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick, onScopeDispose } from 'vue'
 import { ArrowRight, ArrowLeft, Check, CircleHelp, Copy, Crown, DoorOpen, LogOut, Plus, Timer, Trophy, UserRound, Users, X, Zap } from '@lucide/vue'
 import GameSettings from './GameSettings.vue'
 import Mascot from './Mascot.vue'
-import { Solo } from './solo.ts'
+import { useSolo } from './solo.ts'
 import { useRoom } from './room.ts'
 
 const { room, error, busy, offline, remaining, enter, leave, answer, start } = useRoom()
 const mode = ref<'create' | 'join'>()
 const name = ref('')
 const code = ref('')
-const solo = ref<Solo>()
+const { solo, pending, startSolo, cancelSolo } = useSolo()
+onScopeDispose(cancelSolo)
 const timed = ref(localStorage.getItem('quizbolt-solo-timed') === 'true')
 watch(timed, value => localStorage.setItem('quizbolt-solo-timed', String(value)))
 const game = computed(() => solo.value?.state ?? room.value)
@@ -45,7 +46,8 @@ const copied = ref(false)
 const locked = computed(() => reveal.value || game.value?.choice !== null || busy.value || offline.value || (!!room.value && !remaining.value))
 
 function home() {
-  mode.value = solo.value = undefined
+  cancelSolo()
+  mode.value = undefined
   copied.value = false
   leave()
 }
@@ -83,7 +85,7 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
     <h2 id="instructions">How to play</h2>
     <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>
     <p>Pick once in 15 seconds. Each of five rounds ends when everyone answers or time runs out. Correct answers earn 100 points. A tie means a shared win.</p>
-    <p><b>Solo</b> · Play ten questions at your own pace or enable the 15-second timer in Settings. Select an answer to see the explanation, then move on when ready.</p>
+    <p><b>Solo</b> · Play ten questions at your own pace or enable the 15-second timer in Settings. Select an answer to see the correct one, then move on when ready.</p>
   </dialog>
   <p v-if="error" role="alert" class="notice">{{ error }}</p>
   <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
@@ -95,9 +97,9 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
     </div>
     <section v-if="!mode" class="panel menu">
       <h1 tabindex="-1">Pick a mode</h1>
-      <button class="action mint" data-testid="create" @click="mode='create'"><Plus/><span>Create a room<small>Host a game for 2–12 players</small></span><ArrowRight/></button>
-      <button class="action lilac" data-testid="join" @click="mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
-      <button class="action peach" data-testid="solo" @click="solo=new Solo(timed); error=''"><UserRound/><span>Play solo<small>10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
+      <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Host a game for 2–12 players</small></span><ArrowRight/></button>
+      <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
+      <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Play solo' }}<small>10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
     </section>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
@@ -130,7 +132,7 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
         <Trophy class="big" fill="#ffda46"/>
         <h1 tabindex="-1">{{ solo ? 'Quiz complete!' : leaders.length === 1 ? leaders[0].name + ' wins!' : 'Shared victory!' }}</h1>
         <p>You got {{ (me?.score ?? 0) / 100 }} out of {{ game.total }} right.</p>
-        <button v-if="solo" class="mint" data-testid="restart" @click="solo=new Solo(timed)">Play again <ArrowRight/></button>
+        <button v-if="solo" class="mint" data-testid="restart" :disabled="!!pending" @click="startSolo(timed)">{{ pending ? 'Loading questions…' : 'Play again' }} <ArrowRight/></button>
       </div>
       <div v-else-if="game.question" :key="game.roundId" class="question">
         <div class="meta"><span class="tag">{{ game.question.category }}</span> {{ game.round }} / {{ game.total }}
@@ -147,7 +149,7 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
           <button v-for="(option,i) in game.question.options" :key="i" data-testid="answer" :disabled="locked"
             :class="{mint: reveal && i===game.correct, peach: reveal && game.choice===i && i!==game.correct, lilac: !reveal && game.choice===i}"
             @click="solo ? solo.answer(i) : answer(i)">
-            <b>{{ 'ABCD'[i] }}</b>{{ option }}<Check v-if="reveal ? i===game.correct : i===game.choice"/><X v-else-if="reveal && i===game.choice"/>
+            <b>{{ 'ABCD'[i] }}</b><span>{{ option }}</span><Check v-if="reveal ? i===game.correct : i===game.choice"/><X v-else-if="reveal && i===game.choice"/>
           </button>
         </div>
         <div role="status" class="feedback" tabindex="-1">
@@ -158,6 +160,11 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
           <template v-else>{{ game.choice===null ? 'Pick one answer to lock it in.' : 'Answer locked. Waiting for the others…' }}</template>
         </div>
         <button v-if="reveal && solo" class="mint" data-testid="next" @click="solo.next()">{{ game.round===game.total ? 'See results' : 'Next question' }} <ArrowRight/></button>
+        <small v-if="game.question.source === 'trivia'" class="credit">
+          Question by <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
+          (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>).
+          Formatted for QuizBolt with shuffled answers.
+        </small>
       </div>
       <template v-if="room && ['lobby','finished'].includes(game.phase)">
         <button v-if="game.me===game.host" class="mint wide" data-testid="start" :disabled="busy || offline || onlineCount<2" @click="start">{{ onlineCount<2 ? 'Waiting for another player' : game.phase==='lobby' ? 'Start game' : 'Play again' }}<ArrowRight/></button>

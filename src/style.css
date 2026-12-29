@@ -85,6 +85,9 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
 .track div { background: var(--mint); height: 100%; transition: width .12s linear }
 .answers { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 30px 0 }
 .answers button { justify-content: start; text-align: left; min-height: 80px; padding: .75rem; font-size: 1.05rem }
+.answers button span { min-width: 0; overflow-wrap: anywhere }
+.credit { display: block; margin-top: 1rem }
+.credit a { color: inherit }
 .answers button:nth-child(3) b { background: var(--peach) }
 .answers button:nth-child(4) b { background: #ffda46 }
 .feedback { font-weight: 500; margin-top: 1rem }
