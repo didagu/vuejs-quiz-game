@@ -117,13 +117,14 @@ function showInfo(section: Section) {
 
 const exit = ref<HTMLDialogElement>()
 const playing = computed(() => inRound.value || game.value?.phase === 'countdown')
-watch(playing, active => {
+const confirmExit = computed(() => playing.value || offline.value)
+watch([playing, offline], ([active, reconnecting], [wasPlaying, wasReconnecting]) => {
   if (active) info.value = undefined
-  else exit.value?.close()
+  else if (!reconnecting && (!game.value || (wasPlaying && !wasReconnecting))) exit.value?.close()
 })
 
 function requestExit() {
-  if (playing.value) exit.value?.showModal()
+  if (confirmExit.value) exit.value?.showModal()
   else home()
 }
 
@@ -165,7 +166,7 @@ function navigate(event: PopStateEvent) {
     return
   }
   const dialog = document.querySelector<HTMLDialogElement>('dialog[open]:not(.setup)')
-  if (dialog || playing.value || (setup.value && room.value)) markPage()
+  if (dialog || confirmExit.value || (setup.value && room.value)) markPage()
   if (dialog) dialog.close()
   else if (setup.value) {
     if (!room.value || !busy.value || offline.value) closeSetup()

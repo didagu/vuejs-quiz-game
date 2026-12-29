@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium, type Page } from 'playwright'
+import type { ServerMessage } from '../shared/protocol.ts'
 
 const url = process.env.DEMO_URL ?? 'http://127.0.0.1:5173'
 const browser = await chromium.launch({ channel: process.env.DEMO_CHROME_CHANNEL })
@@ -29,6 +30,89 @@ async function checkExit(page: Page) {
   await dialog.waitFor()
   await button(page, 'Leave').click()
   await page.getByTestId('create').waitFor()
+}
+
+function gate() {
+  let release!: () => void
+  const promise = new Promise<void>(resolve => { release = resolve })
+  return { promise, release }
+}
+
+async function controlRoomMessages(page: Page) {
+  let held: { ack: ReturnType<typeof gate>; snapshot: ReturnType<typeof gate> }
+  await page.routeWebSocket('**/ws/**', socket => {
+    const { ack, snapshot } = held
+    const server = socket.connectToServer()
+    server.onMessage(async data => {
+      const message = JSON.parse(String(data)) as ServerMessage
+      await (message.type === 'ack' ? ack.promise : snapshot.promise)
+      socket.send(data)
+    })
+  })
+  return () => {
+    held = { ack: gate(), snapshot: gate() }
+    return { releaseAck: held.ack.release, releaseSnapshot: held.snapshot.release }
+  }
+}
+
+async function checkReconnectExit(guest: Page) {
+  const seat = () => guest.evaluate(() => sessionStorage.getItem('quizbolt-room'))
+  const saved = await seat()
+  assert(saved)
+  const dialog = guest.getByRole('dialog', { name: 'Leave this room?' })
+  const offline = guest.getByTestId('offline')
+
+  const holdMessages = await controlRoomMessages(guest)
+  const resume = holdMessages()
+  await guest.reload()
+  await offline.waitFor()
+  await guest.goBack()
+  await dialog.waitFor()
+  assert(await button(guest, 'Stay').evaluate(element => document.activeElement === element))
+  await button(guest, 'Stay').click()
+  assert.equal(await seat(), saved)
+
+  resume.releaseAck()
+  await button(guest, 'Leave room').click()
+  await dialog.waitFor()
+  await button(guest, 'Stay').click()
+  assert.equal(await seat(), saved)
+  resume.releaseSnapshot()
+  await offline.waitFor({ state: 'hidden' })
+  await guest.getByTestId('prompt').waitFor()
+
+  const leave = holdMessages()
+  await guest.reload()
+  await offline.waitFor()
+  await button(guest, 'Leave room').click()
+  await dialog.waitFor()
+  await button(guest, 'Leave').click()
+  await guest.getByTestId('create').waitFor()
+  assert.equal(await seat(), null)
+  leave.releaseAck()
+  leave.releaseSnapshot()
+}
+
+const extraPlayers: WebSocket[] = []
+async function checkFullLobby(host: Page, code: string) {
+  const address = new URL('/ws/' + code, url)
+  address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:'
+  for (let number = 3; number <= 12; number++) {
+    const socket = new WebSocket(address)
+    extraPlayers.push(socket)
+    socket.addEventListener('open', () => socket.send(JSON.stringify({ type: 'join', name: `Player ${number}` })), { once: true })
+  }
+  await host.getByText('12/12 online').waitFor()
+  const roster = host.getByTestId('leaderboard')
+  assert.equal(await roster.getByRole('listitem').count(), 12)
+  assert(await host.getByTestId('start').evaluate(element => element.getBoundingClientRect().bottom <= innerHeight))
+  const scroll = await roster.evaluate(element => {
+    element.scrollTop = element.scrollHeight
+    return { panel: element.scrollTop, document: scrollY }
+  })
+  assert(scroll.panel > 0)
+  assert.equal(scroll.document, 0)
+  assert(await host.getByTestId('start').evaluate(element => element.getBoundingClientRect().bottom <= innerHeight))
 }
 
 try {
@@ -90,18 +174,20 @@ try {
   await guest.getByTestId('name').fill('Guest')
   await guest.getByTestId('code').fill(code)
   await guest.getByTestId('submit').click()
-  await host.locator('li').nth(1).waitFor()
-  assert(await host.getByTestId('start').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  await guest.getByTestId('room-code').waitFor()
+  await checkFullLobby(host, code)
   await host.getByTestId('start').click()
   await guest.getByTestId('prompt').waitFor()
+  for (const socket of extraPlayers) socket.close()
   await guest.reload()
   await button(guest, 'Scores').click()
   await guest.getByRole('timer').waitFor()
   await guest.getByRole('button', { name: /Back to quiz/ }).click()
-  await checkExit(guest)
+  await checkReconnectExit(guest)
   await host.getByTestId('alone').waitFor()
   assert.deepEqual(errors, [])
-  console.log('Passed home, information, retry, settings, Back, solo and room exits, clipboard and Scores')
+  console.log('Passed home, information, retry, settings, Back, solo and room exits, reconnect, clipboard, Scores, and the full lobby')
 } finally {
+  for (const socket of extraPlayers) socket.close()
   await browser.close()
 }
