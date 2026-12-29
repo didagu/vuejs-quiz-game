@@ -1,25 +1,17 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Card } from '../shared/protocol.ts'
-import { promptKey } from '../shared/sample.ts'
+import { modeFor, type Mode } from './mode.ts'
+import { naijaCards } from './naija.ts'
 import { isFiltered, type QuizSettings } from '../shared/settings.ts'
 import { fetchCards, providerUrl } from './provider.ts'
 
 const endpoint = 'https://the-trivia-api.com/v2/questions?limit=50&types=text_choice'
-type Mode = 'solo' | 'live'
 export interface BankEnv {
   BANK: DurableObjectNamespace<QuestionBank>
   TRIVIA_URL?: string
 }
 interface Refresh { key: string; at: number }
 interface Batch { cards: Card[]; expires: number; retryAt: number }
-
-// A prompt always belongs to the same mode, even across refreshes. A caller
-// cycling through /api/solo cannot retrieve the live pool's answer keys.
-function modeFor(prompt: string): Mode {
-  let hash = 0
-  for (const char of promptKey(prompt)) hash = Math.imul(hash, 31) + char.charCodeAt(0)
-  return hash & 1 ? 'live' : 'solo'
-}
 
 export class QuestionBank extends DurableObject<BankEnv> {
   async cards(mode: Mode, settings?: QuizSettings): Promise<Card[]> {
@@ -61,6 +53,7 @@ export class QuestionBank extends DurableObject<BankEnv> {
 }
 
 export async function getCards(env: BankEnv, mode: Mode, settings?: QuizSettings): Promise<Card[]> {
+  if (settings?.edition === 'ng') return naijaCards(mode, settings)
   if (env.TRIVIA_URL === 'off') return []
   let timer: ReturnType<typeof setTimeout> | undefined
   try {

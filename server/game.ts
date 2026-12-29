@@ -291,6 +291,7 @@ export class QuizRoom extends DurableObject<Timing> {
         } : undefined,
         choice: member.choice,
         correct: revealed ? card.correct : undefined,
+        reference: revealed ? card.reference : undefined,
         explanation: revealed ? card.explanation : undefined,
         deadline: room.deadline, now: Date.now(),
         duration: active ? this.questionMs(room) : revealed ? this.revealMs : 0,

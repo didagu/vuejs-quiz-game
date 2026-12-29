@@ -1,12 +1,12 @@
 import type { QuizSettings } from './settings.ts'
 
 export interface Question {
-  source?: "trivia"
+  source?: 'trivia' | 'naija'
   category: string
   prompt: string
   options: string[]
 }
-export interface Card extends Question { correct: number; explanation: string }
+export interface Card extends Question { correct: number; explanation: string; reference?: string }
 export interface Player { id: string; name: string; score: number; online: boolean; answered: boolean }
 export interface State {
   settings?: QuizSettings
@@ -23,6 +23,7 @@ export interface State {
   choice: number | null
   correct?: number
   explanation?: string
+  reference?: string
   deadline: number
   now: number
   duration: number // ms
