@@ -22,36 +22,49 @@ function modeFor(prompt: string): Mode {
 }
 
 export class QuestionBank extends DurableObject<BankEnv> {
+  private readonly refreshing = new Map<string, Promise<Batch>>()
+
   async cards(mode: Mode, settings?: QuizSettings): Promise<Card[]> {
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const storage = this.ctx.storage.kv
-      const url = providerUrl(this.env.TRIVIA_URL || endpoint, settings)
-      const key = settings ? url : 'batch'
-      let batch = storage.get<Batch>(key)
-      const start = Date.now()
-      if (!batch || start >= batch.retryAt) {
-        // Each key can only refresh once a minute, so the six most recent
-        // distinct keys also bound total filtered traffic in a rolling minute.
-        const recent = settings ? storage.get<Refresh[]>('recent') ?? [] : []
-        if (recent.length >= 6 && start - recent[5].at < 60_000) {
-          return this.available(batch, mode)
-        }
-        const cards = await fetchCards(url, fetch, 1200, settings)
-        const now = Date.now()
-        batch = {
-          cards: cards.length ? cards : batch?.cards ?? [],
-          expires: cards.length ? now + 86_400_000 : batch?.expires ?? 0,
-          retryAt: now + 60_000,
-        }
-        if (settings) {
-          const next = [{ key, at: now }, ...recent.filter(item => item.key !== key)]
-          if (next.length > 16) storage.delete(next.pop()!.key)
-          storage.put('recent', next)
-        }
-        storage.put(key, batch)
+    const storage = this.ctx.storage.kv
+    const url = providerUrl(this.env.TRIVIA_URL || endpoint, settings)
+    const key = settings ? url : 'batch'
+    const pending = this.refreshing.get(key)
+    if (pending) return this.available(await pending, mode)
+
+    const batch = storage.get<Batch>(key)
+    const start = Date.now()
+    if (batch && start < batch.retryAt) return this.available(batch, mode)
+    if (settings) {
+      const recent = storage.get<Refresh[]>('recent') ?? []
+      const active = recent.filter(item => start - item.at < 60_000)
+      if (active.length >= 6 || active.some(item => item.key === key)) {
+        return this.available(batch, mode)
       }
-      return this.available(batch, mode)
-    })
+      // Reserve a slot before provider I/O so concurrent misses share the quota.
+      const next = [{ key, at: start }, ...recent.filter(item => item.key !== key)]
+      if (next.length > 16) storage.delete(next.pop()!.key)
+      storage.put('recent', next)
+    }
+
+    const refresh = this.refresh(key, url, batch, settings)
+    this.refreshing.set(key, refresh)
+    try {
+      return this.available(await refresh, mode)
+    } finally {
+      this.refreshing.delete(key)
+    }
+  }
+
+  private async refresh(key: string, url: string, previous: Batch | undefined, settings?: QuizSettings) {
+    const cards = await fetchCards(url, fetch, 1200, settings)
+    const now = Date.now()
+    const batch: Batch = {
+      cards: cards.length ? cards : previous?.cards ?? [],
+      expires: cards.length ? now + 86_400_000 : previous?.expires ?? 0,
+      retryAt: now + 60_000,
+    }
+    this.ctx.storage.kv.put(key, batch)
+    return batch
   }
 
   private available(batch: Batch | undefined, mode: Mode) {
