@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onScopeDispose } from 'vue'
-import { ArrowRight, ArrowLeft, Check, CircleHelp, Copy, Crown, DoorOpen, LogOut, Plus, Timer, Trophy, UserRound, Users, X, Zap } from '@lucide/vue'
+import { ArrowRight, ArrowLeft, Check, CircleHelp, Copy, Crown, DoorOpen, LogOut, Plus, SlidersHorizontal, Timer, Trophy, UserRound, Users, X, Zap } from '@lucide/vue'
+import QuizSetup from './QuizSetup.vue'
+import { defaultSettings, describeSettings, parseSettings, type QuizSettings } from '../shared/settings.ts'
 import GameSettings from './GameSettings.vue'
 import Mascot from './Mascot.vue'
 import { useSolo } from './solo.ts'
 import { useRoom } from './room.ts'
 
-const { room, error, busy, offline, remaining, enter, leave, answer, start } = useRoom()
+const { room, error, busy, offline, remaining, enter, leave, answer, configure, start } = useRoom()
 const mode = ref<'create' | 'join'>()
 const name = ref('')
 const code = ref('')
-const { solo, pending, startSolo, cancelSolo } = useSolo()
+const { solo, pending, startSolo, cancelSolo, acceptSolo, clearOffer, notice, offer } = useSolo()
 onScopeDispose(cancelSolo)
 const timed = ref(localStorage.getItem('quizbolt-solo-timed') === 'true')
 watch(timed, value => localStorage.setItem('quizbolt-solo-timed', String(value)))
@@ -45,7 +47,59 @@ const help = ref<HTMLDialogElement>()
 const copied = ref(false)
 const locked = computed(() => reveal.value || game.value?.choice !== null || busy.value || offline.value || (!!room.value && !remaining.value))
 
+const soloKey = 'quizbolt-custom-solo'
+const setup = ref<QuizSettings>()
+const custom = ref<QuizSettings>()
+const roomSettings = computed(() => room.value?.settings ?? defaultSettings(true))
+const short = computed(() => room.value?.available !== undefined && room.value.available < roomSettings.value.count)
+
+function openSetup() {
+  error.value = ''
+  if (room.value) {
+    setup.value = roomSettings.value
+    return
+  }
+  cancelSolo()
+  let saved: QuizSettings | undefined
+  try {
+    saved = parseSettings(JSON.parse(localStorage.getItem(soloKey) ?? 'null'), false)
+  } catch { /* Ignore unusable preferences. */ }
+  setup.value = saved ?? { ...defaultSettings(false), seconds: timed.value ? 15 : 0 }
+}
+
+function closeSetup() {
+  if (!room.value) cancelSolo()
+  error.value = ''
+  setup.value = undefined
+}
+
+async function applySettings(settings: QuizSettings) {
+  if (room.value) {
+    configure(settings)
+    return
+  }
+  custom.value = settings
+  try { localStorage.setItem(soloKey, JSON.stringify(settings)) } catch { /* Still playable without storage. */ }
+  await startSolo(false, settings)
+  if (solo.value) setup.value = undefined
+}
+
+function replaySolo() {
+  if (!custom.value) return startSolo(timed.value)
+  setup.value = custom.value
+  cancelSolo()
+  return applySettings(custom.value)
+}
+
+watch(busy, waiting => {
+  if (!waiting && room.value && setup.value && !error.value && !offline.value) setup.value = undefined
+})
+watch(room, state => {
+  if (state && (state.host !== state.me || !['lobby', 'finished'].includes(state.phase))) setup.value = undefined
+})
+
 function home() {
+  setup.value = custom.value = undefined
   cancelSolo()
   mode.value = undefined
   copied.value = false
@@ -60,7 +114,7 @@ async function copyCode() {
     error.value = 'Select the room code to copy it manually.'
   }
 }
-watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), async () => {
+watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].join('/'), async () => {
   await nextTick()
   if (reveal.value) {
     if (solo.value) document.querySelector<HTMLElement>('.feedback')?.focus()
@@ -84,12 +138,16 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
     <button class="small close" aria-label="Close instructions" @click="help?.close()"><X/></button>
     <h2 id="instructions">How to play</h2>
     <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>
-    <p>Pick once in 15 seconds. Each of five rounds ends when everyone answers or time runs out. Correct answers earn 100 points. A tie means a shared win.</p>
-    <p><b>Solo</b> · Play ten questions at your own pace or enable the 15-second timer in Settings. Select an answer to see the correct one, then move on when ready.</p>
+    <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Correct answers earn 100 points. A tie means a shared win.</p>
+    <p><b>Solo</b> · Quick Play gives you ten questions with an optional 15-second timer. Customize a quiz to choose the length, timer and topics. Select an answer to see the correct one, then move on when ready.</p>
   </dialog>
-  <p v-if="error" role="alert" class="notice">{{ error }}</p>
+  <p v-if="error && !setup" role="alert" class="notice">{{ error }}</p>
   <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
-  <main v-if="!game && !offline" class="home">
+  <QuizSetup v-if="setup" :initial="setup" :live="!!room" :busy="!!pending || busy || offline"
+    :notice="room ? error : notice" :available="offer?.cards.length"
+    @cancel="closeSetup" @submit="applySettings" @accept="acceptSolo(); setup=undefined"
+    @changed="clearOffer(); error=''"/>
+  <main v-else-if="!game && !offline" class="home">
     <div class="hero">
       <Mascot/>
       <div class="headline">Think fast.<br><span>Play together.</span></div>
@@ -99,7 +157,8 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
       <h1 tabindex="-1">Pick a mode</h1>
       <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Host a game for 2–12 players</small></span><ArrowRight/></button>
       <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
-      <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Play solo' }}<small>10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
+      <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
+      <button class="action" data-testid="custom-solo" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose topics, difficulty and timer</small></span><ArrowRight/></button>
     </section>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
@@ -126,13 +185,12 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
         <h1 tabindex="-1">Invite your crew</h1>
         <p>Share this room code with friends.</p>
         <button class="copy" @click="copyCode"><span data-testid="room-code">{{ game.code }}</span><Copy v-if="!copied"/><Check v-else/></button>
-        <p>5 questions · 15 seconds each</p>
       </div>
       <div v-else-if="game.phase==='finished'" class="center" data-testid="finished">
         <Trophy class="big" fill="#ffda46"/>
         <h1 tabindex="-1">{{ solo ? 'Quiz complete!' : leaders.length === 1 ? leaders[0].name + ' wins!' : 'Shared victory!' }}</h1>
         <p>You got {{ (me?.score ?? 0) / 100 }} out of {{ game.total }} right.</p>
-        <button v-if="solo" class="mint" data-testid="restart" :disabled="!!pending" @click="startSolo(timed)">{{ pending ? 'Loading questions…' : 'Play again' }} <ArrowRight/></button>
+        <button v-if="solo" class="mint" data-testid="restart" :disabled="!!pending" @click="replaySolo">{{ pending ? 'Loading questions…' : 'Play again' }} <ArrowRight/></button>
       </div>
       <div v-else-if="game.question" :key="game.roundId" class="question">
         <div class="meta"><span class="tag">{{ game.question.category }}</span> {{ game.round }} / {{ game.total }}
@@ -167,7 +225,12 @@ watch(() => [mode.value, game.value?.roundId, game.value?.phase].join('/'), asyn
         </small>
       </div>
       <template v-if="room && ['lobby','finished'].includes(game.phase)">
-        <button v-if="game.me===game.host" class="mint wide" data-testid="start" :disabled="busy || offline || onlineCount<2" @click="start">{{ onlineCount<2 ? 'Waiting for another player' : game.phase==='lobby' ? 'Start game' : 'Play again' }}<ArrowRight/></button>
+        <div class="room-settings center">
+          <p data-testid="room-settings">{{ describeSettings(roomSettings) }}</p>
+          <p v-if="short" role="status">Only {{ game.available }} of {{ roomSettings.count }} questions are ready. The host can shorten the game or change the settings.</p>
+          <button v-if="game.me===game.host" class="small" data-testid="custom-live" :disabled="busy || offline" @click="openSetup"><SlidersHorizontal/> Customize quiz</button>
+        </div>
+        <button v-if="game.me===game.host" class="mint wide" data-testid="start" :disabled="busy || offline || onlineCount<2" @click="start">{{ onlineCount<2 ? 'Waiting for another player' : short ? 'Play ' + game.available + (game.available === 1 ? ' question' : ' questions') : game.phase==='lobby' ? 'Start game' : 'Play again' }}<ArrowRight/></button>
         <p v-else class="center" role="status">Waiting for the host to start…</p>
       </template>
     </section>

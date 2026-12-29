@@ -150,3 +150,5 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
   .tools button:last-child svg { display: none }
   .tools button:last-child { padding: .4rem }
 }
+.room-settings { margin: 1rem 0 1.4rem }
+.room-settings button { margin: auto }

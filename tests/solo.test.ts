@@ -204,3 +204,42 @@ test('a partial response fills the remaining rounds locally', async t => {
   assert.equal(sourced, 1)
   assert.equal(prompts.size, 10)
 })
+
+test('a custom quiz offers the actual distinct match count and starts the timer only on acceptance', async t => {
+  const settings = { count: 20, seconds: 30, categories: ['science'], difficulties: ['easy'], tags: ['science:physics'] }
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([trivia[0], trivia[1], trivia[0]]))
+  const game = useSolo()
+  await game.startSolo(false, settings)
+  assert.deepEqual(JSON.parse(new URL(String(request.mock.calls[0].arguments[0]), 'https://quiz.test').searchParams.get('settings')!), settings)
+  assert.equal(game.solo.value, undefined)
+  assert.equal(game.offer.value?.cards.length, 2)
+  game.acceptSolo()
+  const quiz = game.solo.value as Solo | undefined
+  assert.ok(quiz)
+  assert.equal(quiz.state.total, 2)
+  assert.equal(quiz.state.duration, 30_000)
+  for (let i = 0; i < 2; i++) {
+    assert.equal(quiz.state.question?.source, 'trivia')
+    quiz.answer(quiz.state.question!.options.indexOf('C'))
+    quiz.next()
+  }
+  assert.equal(quiz.state.players[0].score, 200)
+  assert.equal(request.mock.callCount(), 1)
+})
+
+test('filtered failures never silently fall back and changing filters invalidates a shorter offer', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  request.mock.mockImplementationOnce(async () => Response.json(trivia.slice(0, 1)))
+  const game = useSolo()
+  const settings = { count: 5, seconds: 0, categories: ['history'], difficulties: [], tags: [] }
+  await game.startSolo(false, settings)
+  game.clearOffer()
+  game.acceptSolo()
+  assert.equal(game.solo.value, undefined)
+  await game.startSolo(false, settings)
+  assert.match(game.notice.value, /No matching/)
+  assert.equal(game.offer.value, undefined)
+  assert.equal(game.solo.value, undefined)
+  await game.startSolo(false, { ...settings, categories: [], count: 20 })
+  assert.equal((game.solo.value as Solo | undefined)?.state.total, 20)
+})
