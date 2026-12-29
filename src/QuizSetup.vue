@@ -13,6 +13,7 @@ const props = defineProps<{
   live: boolean
   mobile: boolean
   busy: boolean
+  offline: boolean
   notice: string
   available?: number
 }>()
@@ -24,6 +25,17 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref<QuizSettings>({ ...props.initial })
+const surface = useTemplateRef<HTMLElement>('surface')
+const saving = computed(() => props.live && props.busy && !props.offline)
+const disabled = computed(() => props.busy || props.offline)
+
+// Switching layouts changes the native container but keeps the same draft.
+watch(surface, element => {
+  if (!element) return
+  if (element instanceof HTMLDialogElement) element.showModal()
+  else window.scrollTo(0, 0)
+  element.querySelector('h1')?.focus({ preventScroll: true })
+}, { flush: 'post' })
 const geography = computed(() => draft.value.edition === 'geo')
 const geographyPacks = [
   { key: 'world', icon: Shuffle, description: 'Flags, countries and capitals' },
@@ -87,6 +99,7 @@ function selectEdition(edition: NonNullable<QuizSettings['edition']>) {
 function reset() {
   search.value = ''
   draft.value = defaultSettings(props.live)
+  surface.value?.querySelector('.setup-body')?.scrollTo(0, 0)
   emit('changed')
 }
 
@@ -105,138 +118,179 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
 </script>
 
 <template>
-  <main class="setup" data-testid="quiz-setup">
-    <div class="strip">
-      <button class="bare" data-testid="setup-cancel" :disabled="live && busy" @click="emit('cancel')"><ArrowLeft/> Back</button>
-      <div v-if="mobile" class="brand"><img src="/bolt.svg" alt="">QuizBolt</div>
-      <button :class="mobile ? 'bare' : 'small'" data-testid="setup-reset" :disabled="busy"
+  <component :is="mobile ? 'main' : 'dialog'" ref="surface" class="setup" data-testid="quiz-setup"
+    aria-labelledby="setup-title" @cancel.prevent="!saving && emit('cancel')">
+    <div v-if="mobile" class="strip">
+      <button class="bare" data-testid="setup-cancel" :disabled="saving" @click="emit('cancel')"><ArrowLeft/> Back</button>
+      <div class="brand"><img src="/bolt.svg" alt="">QuizBolt</div>
+      <button class="bare" data-testid="setup-reset" :disabled="disabled"
         @click="reset"><RotateCcw/> Reset</button>
     </div>
     <div class="panel">
-      <h1 tabindex="-1">{{ live ? 'Room settings' : 'Set up your solo quiz' }}</h1>
-      <fieldset :disabled="busy" :class="{ geography }">
-        <section class="editions">
-          <h2 v-if="!mobile">Edition</h2>
-          <div class="row" role="group" aria-label="Edition">
-            <button data-testid="edition-global" :aria-pressed="!naija && !geography" @click="selectEdition('global')">
-              <Globe v-if="!mobile"/> Global
-            </button>
-            <button data-testid="edition-ng" :aria-pressed="naija" @click="selectEdition('ng')">
-              <span class="flag" aria-hidden="true"></span> Naija
-            </button>
-            <button data-testid="edition-geo" :aria-pressed="geography" @click="selectEdition('geo')">
-              <Map v-if="!mobile"/> Geography
-            </button>
-          </div>
-        </section>
-        <section v-if="geography" class="packs">
-          <h2 v-if="!mobile">Geography packs <small>Pick one</small></h2>
-          <div class="geo-packs" role="group" aria-label="Geography packs">
-            <button v-for="{ key, icon, description } in geographyPacks" :key="key" :data-testid="'pack-' + key"
-              :aria-pressed="draft.pack === key" @click="change({ pack: key, difficulties: key === 'nigeria' ? [] : draft.difficulties })">
-              <PackArt v-if="mobile" :pack="key"/>
-              <component v-else :is="icon" aria-hidden="true"/>
-              <span>{{ geoPacks[key] }} <small :class="{ 'sr-only': mobile && key !== 'world' }">{{ description }}</small></span>
-              <Check v-if="draft.pack === key" class="tick" aria-hidden="true"/>
-            </button>
-          </div>
-        </section>
-        <SetupSheet v-if="naija" kind="packs" title="Quick packs" :mobile="mobile" :busy="busy"
-          :summary="draft.pack ? ngPacks[draft.pack] : 'No pack selected'">
-          <section class="packs">
-            <h2 v-if="!mobile">Quick packs <small>Pick a pack or choose your own categories below</small></h2>
-            <small v-else>Choosing a pack replaces your category selection.</small>
-            <div class="chips">
-              <button v-for="(name, key) in ngPacks" :key="key" class="small" :data-testid="'pack-' + key"
-                :aria-pressed="draft.pack === key" @click="change({ pack: key, categories: [] })">{{ name }}</button>
-            </div>
-          </section>
-        </SetupSheet>
-        <SetupSheet kind="rules" title="Game settings" :mobile="mobile" :busy="busy" :summary="rulesSummary">
-          <div class="rules">
-            <section>
-              <h2>Questions</h2>
-              <div class="row">
-                <button v-for="n in [5, 10, 15, 20]" :key="n" :data-testid="'count-' + n"
-                  :aria-pressed="draft.count === n" @click="change({ count: n })">{{ n }}</button>
-              </div>
-            </section>
-            <section>
-              <h2>Time per question</h2>
-              <div class="row">
-                <button v-for="s in live ? [10, 15, 30, 60] : [0, 10, 15, 30, 60]" :key="s"
-                  :data-testid="'seconds-' + s" :aria-pressed="draft.seconds === s"
-                  @click="change({ seconds: s })">{{ s ? s + 's' : 'Off' }}</button>
-              </div>
-            </section>
-            <section v-if="draft.pack !== 'nigeria'">
-              <h2>Difficulty</h2>
-              <div class="row levels">
-                <button data-testid="difficulty-mixed" :aria-pressed="!draft.difficulties.length"
-                  @click="change({ difficulties: [] })">Mixed</button>
-                <button v-for="level in ['easy', 'medium', 'hard']" :key="level" :data-testid="'difficulty-' + level"
-                  :aria-pressed="draft.difficulties.includes(level)" @click="toggle('difficulties', level)">{{ level }}</button>
-              </div>
-            </section>
-          </div>
-        </SetupSheet>
-        <SetupSheet v-if="!geography" kind="categories" title="Categories" :mobile="mobile" :busy="busy" :summary="categorySummary">
-          <section>
-            <h2 v-if="!mobile">Categories <small>Pick one or more</small></h2>
-            <small v-else>Pick one or more. {{ naija ? 'Choosing categories replaces your pack.' : '' }}</small>
-            <div class="cards">
-              <button data-testid="category-any" :aria-pressed="!draft.categories.length && !draft.pack"
-                @click="change({ categories: [], pack: undefined })"><Shuffle/> Any category</button>
-              <button v-for="(name, key) in categoryLabels" :key="key" :data-testid="'category-' + key"
-                :aria-pressed="draft.categories.includes(key)" @click="toggle('categories', key)">
-                <component :is="icons[key] || Brain"/>{{ name }}
-                <Check v-if="draft.categories.includes(key)" class="tick"/>
+      <div class="setup-heading">
+        <h1 id="setup-title" tabindex="-1">{{ live ? 'Room settings' : 'Set up your solo quiz' }}</h1>
+        <template v-if="!mobile">
+          <button class="bare reset" data-testid="setup-reset" :disabled="disabled" @click="reset"><RotateCcw/> Reset</button>
+          <button class="bare dismiss" aria-label="Close settings" :disabled="saving" @click="emit('cancel')"><X/></button>
+        </template>
+      </div>
+      <div class="setup-body">
+        <fieldset :disabled="disabled" :class="{ geography }">
+          <section class="editions">
+            <h2 v-if="!mobile">Edition</h2>
+            <div class="row" role="group" aria-label="Edition">
+              <button data-testid="edition-global" :aria-pressed="!naija && !geography" @click="selectEdition('global')">
+                <Globe v-if="!mobile"/> Global
+              </button>
+              <button data-testid="edition-ng" :aria-pressed="naija" @click="selectEdition('ng')">
+                <span class="flag" aria-hidden="true"></span> Naija
+              </button>
+              <button data-testid="edition-geo" :aria-pressed="geography" @click="selectEdition('geo')">
+                <Map v-if="!mobile"/> Geography
               </button>
             </div>
           </section>
-        </SetupSheet>
-        <SetupSheet v-if="!naija && !geography" kind="topics" title="Topics" :mobile="mobile" :busy="busy"
-          :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
-          <section class="topics">
-            <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
-            <label v-if="draft.tags.length < 3">
-              <Search/>
-              <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
-                placeholder="Search topics" @keydown.esc="if (search) { $event.preventDefault(); search = '' }">
-            </label>
-            <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
-              <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
-                :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
+          <section v-if="geography" class="packs">
+            <h2 v-if="!mobile">Geography packs <small>Pick one</small></h2>
+            <div class="geo-packs" role="group" aria-label="Geography packs">
+              <button v-for="{ key, icon, description } in geographyPacks" :key="key" :data-testid="'pack-' + key"
+                :aria-pressed="draft.pack === key" @click="change({ pack: key, difficulties: key === 'nigeria' ? [] : draft.difficulties })">
+                <PackArt v-if="mobile" :pack="key"/>
+                <component v-else :is="icon" aria-hidden="true"/>
+                <span>{{ geoPacks[key] }} <small :class="{ 'sr-only': mobile && key !== 'world' }">{{ description }}</small></span>
+                <Check v-if="draft.pack === key" class="tick" aria-hidden="true"/>
+              </button>
             </div>
-            <div v-if="draft.tags.length < 3" class="chips results">
-              <button v-for="key in matches.slice(0, limit)" :key="key" class="small" aria-pressed="false"
-                :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }}</button>
-              <button v-if="matches.length > limit" class="small lilac" data-testid="topics-more"
-                @click="limit += 12">Show more</button>
-              <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
-            </div>
-            <small class="credit">Topics from <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
-              · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></small>
           </section>
-        </SetupSheet>
-      </fieldset>
-      <p v-if="notice" class="notice" data-testid="setup-notice" role="alert">{{ notice }}</p>
-      <div class="actions">
-        <button v-if="!live && available" class="lilac" data-testid="setup-accept" :disabled="busy"
-          @click="emit('accept')">Play {{ available }} {{ available === 1 ? 'question' : 'questions' }}</button>
-        <button class="mint" data-testid="setup-submit" :disabled="busy" @click="emit('submit', { ...draft })">
-          {{ busy ? (live ? 'Saving…' : 'Loading questions…') : live ? 'Apply settings' : 'Play quiz' }} <ArrowRight/>
-        </button>
+          <SetupSheet v-if="naija" kind="packs" title="Quick packs" :mobile="mobile" :busy="disabled"
+            :summary="draft.pack ? ngPacks[draft.pack] : 'No pack selected'">
+            <section class="packs">
+              <h2 v-if="!mobile">Quick packs <small>Pick a pack or choose your own categories below</small></h2>
+              <small v-else>Choosing a pack replaces your category selection.</small>
+              <div class="chips">
+                <button v-for="(name, key) in ngPacks" :key="key" class="small" :data-testid="'pack-' + key"
+                  :aria-pressed="draft.pack === key" @click="change({ pack: key, categories: [] })">{{ name }}</button>
+              </div>
+            </section>
+          </SetupSheet>
+          <SetupSheet kind="rules" title="Game settings" :mobile="mobile" :busy="disabled" :summary="rulesSummary">
+            <div class="rules">
+              <section>
+                <h2>Questions</h2>
+                <div class="row">
+                  <button v-for="n in [5, 10, 15, 20]" :key="n" :data-testid="'count-' + n"
+                    :aria-pressed="draft.count === n" @click="change({ count: n })">{{ n }}</button>
+                </div>
+              </section>
+              <section>
+                <h2>Time per question</h2>
+                <div class="row">
+                  <button v-for="s in live ? [10, 15, 30, 60] : [0, 10, 15, 30, 60]" :key="s"
+                    :data-testid="'seconds-' + s" :aria-pressed="draft.seconds === s"
+                    @click="change({ seconds: s })">{{ s ? s + 's' : 'Off' }}</button>
+                </div>
+              </section>
+              <section v-if="draft.pack !== 'nigeria'">
+                <h2>Difficulty</h2>
+                <div class="row levels">
+                  <button data-testid="difficulty-mixed" :aria-pressed="!draft.difficulties.length"
+                    @click="change({ difficulties: [] })">Mixed</button>
+                  <button v-for="level in ['easy', 'medium', 'hard']" :key="level" :data-testid="'difficulty-' + level"
+                    :aria-pressed="draft.difficulties.includes(level)" @click="toggle('difficulties', level)">{{ level }}</button>
+                </div>
+              </section>
+            </div>
+          </SetupSheet>
+          <SetupSheet v-if="!geography" kind="categories" title="Categories" :mobile="mobile" :busy="disabled" :summary="categorySummary">
+            <section>
+              <h2 v-if="!mobile">Categories <small>Pick one or more</small></h2>
+              <small v-else>Pick one or more. {{ naija ? 'Choosing categories replaces your pack.' : '' }}</small>
+              <div class="cards">
+                <button data-testid="category-any" :aria-pressed="!draft.categories.length && !draft.pack"
+                  @click="change({ categories: [], pack: undefined })"><Shuffle/> Any category</button>
+                <button v-for="(name, key) in categoryLabels" :key="key" :data-testid="'category-' + key"
+                  :aria-pressed="draft.categories.includes(key)" @click="toggle('categories', key)">
+                  <component :is="icons[key] || Brain"/>{{ name }}
+                  <Check v-if="draft.categories.includes(key)" class="tick"/>
+                </button>
+              </div>
+            </section>
+          </SetupSheet>
+          <SetupSheet v-if="!naija && !geography" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
+            :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
+            <section class="topics">
+              <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
+              <label v-if="draft.tags.length < 3">
+                <Search/>
+                <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
+                  placeholder="Search topics" @keydown.esc="if (search) { $event.preventDefault(); search = '' }">
+              </label>
+              <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
+                <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
+                  :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
+              </div>
+              <div v-if="draft.tags.length < 3" class="chips results">
+                <button v-for="key in matches.slice(0, limit)" :key="key" class="small" aria-pressed="false"
+                  :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }}</button>
+                <button v-if="matches.length > limit" class="small lilac" data-testid="topics-more"
+                  @click="limit += 12">Show more</button>
+                <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
+              </div>
+              <small class="credit">Topics from <a href="https://the-trivia-api.com/" target="_blank" rel="noopener">The Trivia API</a>
+                · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></small>
+            </section>
+          </SetupSheet>
+        </fieldset>
+      </div>
+      <div class="setup-footer">
+        <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
+        <p v-else-if="notice" class="notice" data-testid="setup-notice" role="alert">{{ notice }}</p>
+        <div class="actions">
+          <button v-if="!mobile" class="cancel" data-testid="setup-cancel" :disabled="saving" @click="emit('cancel')">Cancel</button>
+          <span v-if="!mobile && !available" class="summary">{{ rulesSummary }}</span>
+          <button v-if="!live && available" class="lilac" data-testid="setup-accept" :disabled="disabled"
+            @click="emit('accept')">Play {{ available }} {{ available === 1 ? 'question' : 'questions' }}</button>
+          <button class="mint" data-testid="setup-submit" :disabled="disabled" @click="emit('submit', { ...draft })">
+            {{ offline ? 'Reconnecting…' : busy ? (live ? 'Saving…' : 'Loading questions…') : live ? 'Apply settings' : 'Play quiz' }} <ArrowRight/>
+          </button>
+        </div>
       </div>
     </div>
-  </main>
+  </component>
 </template>
 
 <style scoped>
-.setup { width: min(1000px, 90%); margin: 0 auto 4rem }
-.strip { margin-bottom: 1rem }
+:global(html:has(dialog.setup[open])) { overflow: hidden }
+dialog.setup {
+  width: min(1000px, 94vw); max-width: none; max-height: none; padding: 0; overflow: hidden;
+}
+dialog.setup::backdrop { background: #211d3199; backdrop-filter: blur(3px) }
+dialog .panel {
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 56px);
+  border: 0; padding: 0; box-shadow: none; animation: none;
+}
+dialog .setup-heading, dialog .setup-footer { padding: 15px 28px }
+dialog .setup-heading { display: flex; align-items: center; gap: 20px; border-bottom: 2px solid var(--ink) }
+dialog h1 { font-size: 1.75rem; margin-right: auto }
+.reset { font-size: .9rem }
+.reset svg { width: 18px }
+.dismiss { width: 44px; border-radius: 50% }
+.dismiss:enabled:hover, .reset:enabled:hover { background: var(--paper) }
+dialog .setup-body { overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px 28px; scroll-padding-block: 16px }
+dialog .setup-footer { border-top: 2px solid var(--ink); background: var(--paper); padding-bottom: 20px }
+dialog .notice { border-radius: 10px; font-size: .9rem; margin: 0 0 12px }
+dialog .actions { margin: 0; flex-wrap: nowrap }
+dialog .actions button { padding: .6rem 1.2rem; min-width: 0; white-space: nowrap }
+dialog .actions .mint { min-width: 10rem }
+.cancel { margin-right: auto }
+.summary { font-size: .87rem; line-height: 1.3; font-weight: 700; text-align: right }
+@media (max-height: 700px) {
+  dialog .panel { max-height: calc(100dvh - 32px) }
+  dialog .setup-heading { padding-block: 7px }
+  dialog .setup-footer { padding-block: 10px 15px }
+}
 fieldset, .rules { display: grid; gap: 1.4rem; min-width: 0 }
-fieldset { margin: 1.5rem 0; padding: 0; border: none; grid-template-columns: 1fr 1.3fr; gap: 1.7rem }
+fieldset { margin: 0; padding: 0; border: none; grid-template-columns: 1fr 1.3fr; gap: 1.4rem }
 .rules { align-content: space-between }
 h2 { font-size: 1.25rem; margin-bottom: .75rem; flex-wrap: wrap }
 h2 small { font: 600 .82rem 'DM Sans Variable', sans-serif; letter-spacing: normal }
@@ -270,10 +324,9 @@ label svg { position: absolute; top: 50%; left: .8rem; transform: translateY(-50
 input { padding: .55rem 1rem .55rem 2.8rem }
 .chips, .actions { flex-wrap: wrap; align-items: center; margin-top: .8rem }
 .chips button { min-height: 40px; padding: .35rem .75rem; font-size: .82rem }
-.results { max-height: 12rem; overflow-y: auto; padding: .6rem; margin: .2rem -.6rem -.6rem }
+.results { padding: .6rem; margin: .2rem -.6rem -.6rem }
 .chips svg { width: 16px; height: 16px }
 .actions { justify-content: flex-end; gap: 1rem }
-.actions button { min-width: 12rem }
 button:disabled { opacity: .65 }
 @media(max-width: 850px) {
   .setup { width: min(92%, 540px); margin: 0 auto; padding: 9px 0 max(20px, env(safe-area-inset-bottom)) }
@@ -330,7 +383,6 @@ button:disabled { opacity: .65 }
   .rules button[aria-pressed=true] { background: #ffda46; box-shadow: inset 0 0 0 1px var(--ink) }
   .cards { margin-top: .8rem }
   .chips button { min-height: 44px }
-  .results { max-height: none; overflow: visible }
 }
 @media(max-width: 420px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }

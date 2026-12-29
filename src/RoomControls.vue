@@ -25,7 +25,7 @@ const startLabel = computed(() => {
   <div class="room-settings center">
     <p data-testid="room-settings">{{ describeSettings(roomSettings) }}</p>
     <p v-if="hasFewerQuestions" role="status">Only {{ available }} of {{ roomSettings.count }} questions are ready. The host can shorten the game or change the settings.</p>
-    <button v-if="isHost" class="small" data-testid="custom-live" :disabled="disabled" @click="emit('customize')"><SlidersHorizontal/> Customize quiz</button>
+    <button v-if="isHost" class="small setup-trigger" data-testid="custom-live" :disabled="disabled" @click="emit('customize')"><SlidersHorizontal/> Customize quiz</button>
   </div>
   <button v-if="isHost" class="mint wide" data-testid="start" :disabled="disabled || onlineCount < 2" @click="emit('start')">{{ startLabel }}<ArrowRight/></button>
   <p v-else class="center" role="status">Waiting for the host to start…</p>

@@ -113,8 +113,16 @@ function home() {
   leave()
 }
 
-watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].join('/'), async () => {
+watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.phase], async (_, [wasEditing]) => {
   await nextTick()
+  if (setup.value) return
+  if (wasEditing && !inRound.value) {
+    const trigger = document.querySelector<HTMLButtonElement>('.setup-trigger')
+    if (trigger && !trigger.disabled) {
+      trigger.focus()
+      return
+    }
+  }
   if (reveal.value) {
     if (solo.value) document.querySelector<HTMLElement>('.feedback')?.focus({ preventScroll: true })
     return
@@ -127,12 +135,12 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
 <template>
   <QuizHeader v-if="!setup || !mobile" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" @leave="home"/>
   <p v-if="error && !setup" role="alert" class="notice">{{ error }}</p>
-  <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
-  <QuizSetup v-if="setup" :initial="setup" :live="!!room" :mobile="mobile" :busy="!!pending || busy || offline"
+  <p v-if="offline && !setup" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
+  <QuizSetup v-if="setup" :initial="setup" :live="!!room" :mobile="mobile" :busy="!!pending || busy" :offline="offline"
     :notice="room ? error : notice" :available="offer?.cards.length"
     @cancel="closeSetup" @submit="applySettings" @accept="acceptSolo(); setup=undefined"
     @changed="clearOffer(); error=''"/>
-  <main v-else-if="!game && !offline" class="home">
+  <main v-if="!game && !offline && (!setup || !mobile)" class="home">
     <div class="hero">
       <Mascot/>
       <div class="headline">Think fast.<br><span>Play together.</span></div>
@@ -143,7 +151,7 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
       <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Global, Naija or Geography · 2–12 players</small></span><ArrowRight/></button>
       <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
       <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
-      <button class="action" data-testid="custom-solo" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
+      <button class="action setup-trigger" data-testid="custom-solo" :aria-haspopup="mobile ? undefined : 'dialog'" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Choose Global, Naija or Geography</small></span><ArrowRight/></button>
     </section>
     <form v-else class="panel menu" @submit.prevent="enter(name, mode==='join' ? code : undefined)">
       <button class="bare" type="button" @click="home"><ArrowLeft/> Back</button>
@@ -154,7 +162,7 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
     </form>
   </main>
 
-  <main v-else-if="game" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
+  <main v-else-if="game && (!setup || !mobile)" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
     <div class="strip">
       <span><Users v-if="room"/><UserRound v-else/>{{ room ? 'Room ' + room.code : 'Solo quiz' }}</span>
       <button v-if="room && mobile && inRound" class="bare scores" aria-haspopup="dialog" @click="scores?.showModal()">
