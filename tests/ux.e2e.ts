@@ -19,6 +19,31 @@ function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
 }
 
+async function checkRoomSetup(host: Page) {
+  const trigger = host.getByTestId('custom-live')
+  const setup = host.getByRole('dialog', { name: 'Room settings', exact: true })
+  const modal = host.locator('dialog:modal')
+  await trigger.click()
+  await setup.waitFor()
+  assert.equal(await modal.count(), 1)
+  const sheet = (await setup.boundingBox())!
+  const { width, height } = host.viewportSize()!
+  assert.ok(Math.abs(sheet.x) <= 1 && Math.abs(sheet.width - width) <= 1, 'Room settings fills the phone width')
+  assert.ok(Math.abs(sheet.y + sheet.height - height) <= 1, 'Room settings opens at the bottom')
+
+  await setup.getByTestId('setup-rules').click()
+  const picker = host.getByRole('dialog', { name: 'Game settings', exact: true })
+  await picker.waitFor()
+  assert.equal(await modal.count(), 1)
+  await host.keyboard.press('Escape')
+  await setup.waitFor()
+  assert.equal(await modal.count(), 1)
+  await host.goBack()
+  await setup.waitFor({ state: 'hidden' })
+  await host.getByTestId('room-code').waitFor()
+  assert.ok(await trigger.evaluate(element => document.activeElement === element))
+}
+
 async function checkExit(page: Page) {
   const dialog = page.getByRole('dialog', { name: /Leave this/ })
   await page.goBack()
@@ -190,11 +215,13 @@ try {
     assert.equal(await page.getByTestId('name').inputValue(), 'Pat')
     await page.goBack()
     await page.getByTestId('custom-solo').click()
-    if (width < 850) {
-      await page.getByTestId('setup-rules').click()
+    if (width <= 850) {
+      const setup = page.getByRole('dialog', { name: 'Custom solo', exact: true })
+      await setup.getByTestId('setup-rules').click()
+      await page.getByRole('dialog', { name: 'Game settings', exact: true }).waitFor()
       await page.goBack()
       await page.getByTestId('setup-done').waitFor({ state: 'hidden' })
-      await page.getByTestId('quiz-setup').waitFor()
+      await setup.waitFor()
     }
     await page.goBack()
     await page.getByTestId('solo').click()
@@ -217,6 +244,7 @@ try {
   create.releaseSnapshot()
   const code = await host.getByTestId('room-code').innerText()
   await help.waitFor({ state: 'detached' })
+  await checkRoomSetup(host)
   await host.evaluate(() => {
     let first = true
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -242,7 +270,13 @@ try {
   for (const socket of extraPlayers) socket.close()
   await guest.reload()
   await button(guest, 'Scores').click()
-  await guest.getByRole('timer').waitFor()
+  const scores = guest.getByRole('dialog', { name: 'Leaderboard' })
+  await scores.getByRole('timer').waitFor()
+  await scores.getByTestId('leaderboard').and(scores.locator('.sheet-content')).waitFor()
+  const sheet = (await scores.boundingBox())!
+  const { width, height } = guest.viewportSize()!
+  assert.ok(Math.abs(sheet.x) <= 1 && Math.abs(sheet.width - width) <= 1, 'Scores fills the phone width')
+  assert.ok(Math.abs(sheet.y + sheet.height - height) <= 1, 'Scores opens at the bottom')
   await guest.getByRole('button', { name: /Back to quiz/ }).click()
   await checkReconnectExit(guest)
   await host.getByTestId('alone').waitFor()

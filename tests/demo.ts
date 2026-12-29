@@ -267,6 +267,17 @@ try {
     if (card.correct !== undefined) assert.equal(right, choice === card.correct)
     if (right) soloScore += 100
     await solo.keyboard.press('Tab')
+    const more = solo.getByRole('button', { name: 'Show full explanation' })
+    if (await more.isVisible()) {
+      assert.ok(await more.evaluate(button => button === document.activeElement))
+      await solo.keyboard.press('Enter')
+      const details = solo.getByRole('dialog', { name: 'Answer explanation' })
+      await details.waitFor()
+      await solo.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
+      assert.ok(await more.evaluate(button => button === document.activeElement))
+      await solo.keyboard.press('Tab')
+    }
     assert.ok(await solo.getByTestId('next').evaluate(button => button === document.activeElement))
     await solo.keyboard.press('Enter')
   }
