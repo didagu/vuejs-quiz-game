@@ -26,6 +26,8 @@ watch(timed, value => {
 })
 
 const game = computed(() => solo.value?.state ?? room.value)
+const inRound = computed(() => game.value?.phase === 'question' || game.value?.phase === 'reveal')
+const scores = ref<HTMLDialogElement>()
 const me = computed(() => game.value?.players.find(p => p.id === game.value?.me))
 const onlineCount = computed(() => room.value?.players.filter(p => p.online).length ?? 0)
 const leaders = computed(() => room.value?.players.filter(p => p.score === room.value?.players[0].score) ?? [])
@@ -114,7 +116,7 @@ function home() {
 watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].join('/'), async () => {
   await nextTick()
   if (reveal.value) {
-    if (solo.value) document.querySelector<HTMLElement>('.feedback')?.focus()
+    if (solo.value) document.querySelector<HTMLElement>('.feedback')?.focus({ preventScroll: true })
     return
   }
   document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
@@ -152,9 +154,12 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
     </form>
   </main>
 
-  <main v-else-if="game" class="play" :data-phase="game.phase" :class="{single: solo}">
+  <main v-else-if="game" class="play" :data-phase="game.phase" :class="{single: solo, 'in-round': inRound}">
     <div class="strip">
       <span><Users v-if="room"/><UserRound v-else/>{{ room ? 'Room ' + room.code : 'Solo quiz' }}</span>
+      <button v-if="room && mobile && inRound" class="bare scores" aria-haspopup="dialog" @click="scores?.showModal()">
+        <Trophy/> Scores
+      </button>
       <span v-if="game.phase !== 'lobby'"><Zap fill="#ffda46"/><strong data-testid="score">{{ me?.score }}</strong> pts</span>
     </div>
     <div v-if="alone" class="alone" role="status" data-testid="alone">
@@ -179,6 +184,11 @@ watch(() => [!!setup.value, mode.value, game.value?.roundId, game.value?.phase].
         :room="room" :online-count="onlineCount" :disabled="busy || offline"
         @customize="openSetup" @start="start"/>
     </section>
-    <RoomLeaderboard v-if="room" :room="room"/>
+    <dialog v-if="room && mobile && inRound" :key="game.roundId" ref="scores" class="score-sheet" aria-label="Leaderboard"
+      @click.self="scores?.close()">
+      <RoomLeaderboard :room="room"/>
+      <button class="wide mint" @click="scores?.close()">Back to quiz</button>
+    </dialog>
+    <RoomLeaderboard v-else-if="room" :room="room"/>
   </main>
 </template>

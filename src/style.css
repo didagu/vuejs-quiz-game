@@ -49,7 +49,7 @@ svg { flex-shrink: 0 }
 .menu h1 { margin-bottom: .3rem }
 .action { font-size: 1.45rem; justify-content: start; text-align: left; gap: .9rem; min-height: 96px; letter-spacing: -.03em }
 .action svg:first-child { height: 43px; width: 43px; border-radius: 50%; background: #ffffffad; border: 2px solid; padding: 7px }
-.action svg:last-child, .timer, li strong, li svg, .answers svg { margin-left: auto }
+.action svg:last-child, .timer, li strong, li svg { margin-left: auto }
 .action small { display:block; font: 600 .86rem/1.35 'DM Sans Variable',sans-serif; letter-spacing: normal; margin-top: 4px }
 .mint { background: var(--mint) }
 .lilac { background: var(--lilac) }
@@ -81,19 +81,11 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
 .meta { font-weight: 800 }
 .tag { background: #ffda46; padding: .25rem .75rem; border: 2px solid; border-radius: 18px }
 .timer { font-variant-numeric: tabular-nums }
-.track { height: 13px; border: 2px solid; border-radius: 12px; margin: 20px 0 30px; overflow: hidden }
+.track { border: 2px solid; border-radius: 12px; overflow: hidden }
 .track div { background: var(--mint); height: 100%; transition: width .12s linear }
-.answers { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 30px 0 }
-.answers button { justify-content: start; text-align: left; min-height: 80px; padding: .75rem; font-size: 1.05rem }
-.answers button span { min-width: 0; overflow-wrap: anywhere }
 .credit { display: block; margin-top: 1rem }
 .credit a { color: inherit }
-.answers button:nth-child(3) b { background: var(--peach) }
-.answers button:nth-child(4) b { background: #ffda46 }
-.feedback { font-weight: 500; margin-top: 1rem }
-.feedback strong { display: block; font-size: 1.15rem }
-.feedback + button { margin-top: 1rem }
-@media(max-width: 860px) {
+@media(max-width: 850px) {
   .home, .play { grid-template-columns: 1fr; gap: 24px; max-width: 600px; min-height: auto }
   .home { padding-top: 4px; max-width: 480px }
   header { padding: 20px 5% }
@@ -110,9 +102,6 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
   .panel { padding: 22px; box-shadow: 4px 5px var(--ink) }
 }
 @media(max-width: 550px) {
-  .answers { grid-template-columns: 1fr; margin: 20px 0; gap: 12px }
-  .answers button { min-height: 56px; padding: .5rem .75rem; font-size: 1rem }
-  .track { margin: 14px 0 18px }
   .play { margin-top: 10px; gap: 18px }
   .strip, .meta { font-size: .95rem }
   .home:has(form) .hero { display: none }
@@ -141,7 +130,6 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
 .tools, .alone { display: flex; align-items: center; gap: .7rem }
 .alone { grid-column: 1/-1; padding: .7rem 1rem; background: #ffe68d; border: var(--line); border-radius: 15px; font-weight: 700 }
 .track.revealing div { background: var(--lilac) }
-.meta { flex-wrap: wrap }
 @media(max-width: 550px) {
   .tools { gap: .4rem }
   .alone { font-size: .9rem }
@@ -152,3 +140,37 @@ li:nth-child(even) .avatar, .answers button:nth-child(2) b { background: var(--m
 }
 .room-settings { margin: 1rem 0 1.4rem }
 .room-settings button { margin: auto }
+
+/* Spend the viewport on the current round. Lobbies and results keep their
+   normal spacing and full leaderboard. */
+header:has(~ .in-round) { padding-block: clamp(10px, 2svh, 24px) }
+.in-round { margin: 0 auto 16px; row-gap: clamp(10px, 1.5svh, 18px) }
+.in-round.single { max-width: 800px }
+.in-round > section { padding: clamp(20px, 3svh, 34px) }
+.in-round > aside { max-height: max(200px, 100svh - 160px); overflow-y: auto }
+.in-round .scores { font-size: inherit; text-decoration: underline; text-underline-offset: 3px }
+.score-sheet { max-height: 88dvh; padding: 16px }
+.score-sheet .panel { border: 0; padding: 0; box-shadow: none; margin-bottom: 16px }
+.score-sheet .wide { position: sticky; bottom: 0 }
+@media (min-width: 851px) and (max-height: 720px) {
+  header:has(~ .in-round) { padding-block: 6px }
+  .in-round > section { padding: 16px 20px }
+}
+@media (max-width: 850px) {
+  header:has(~ .in-round) { padding: 6px 4% }
+  .in-round { width: min(93%, 680px); row-gap: 9px; margin-bottom: max(12px, env(safe-area-inset-bottom)) }
+  .in-round > section { padding: 16px; border-width: 2px; border-radius: 21px }
+  .in-round .strip { font-size: 14px; gap: 4px }
+  .in-round .strip :is(span,button) { gap: 4px }
+  .in-round .strip svg { width: 17px; height: 18px }
+  .in-round .scores { min-height: 44px; margin-block: -6px }
+}
+@media (max-width: 850px) and (max-height: 780px), (max-width: 380px) {
+  header:has(~ .in-round) { padding-block: 2px }
+  .in-round { width: 94%; row-gap: 6px }
+  .in-round > section { padding: 12px }
+  .in-round .strip { font-size: 13px }
+}
+@media (max-width: 550px) and (max-height: 680px) {
+  .in-round > section { padding: 10px }
+}
