@@ -6,7 +6,7 @@ Play a live quiz with 2–12 people, start a ten-question solo game or customize
 
 ## Run locally
 
-Use Node 22.19+ and npm. Local play uses Wrangler's local Workers runtime and needs no Cloudflare account.
+Use Node 22.19+, npm and Go 1.25+. Local play uses Wrangler's local Workers runtime and needs no Cloudflare account.
 
 ```sh
 npm ci
@@ -40,6 +40,8 @@ Select **Custom solo** or **Customize quiz** in a room, then choose **Naija**. P
 | Japa Chronicles | Moving abroad, travel and diaspora life |
 
 The Worker includes 3,000 questions. Naija games need a connection to QuizBolt but never call the external trivia service. They still work with `TRIVIA_URL=off`. Each prompt belongs to one mode to keep live answer keys out of the solo endpoint. The repository itself is public. A specific filter may have fewer questions available in one mode. The game offers a shorter quiz when necessary.
+
+Edit one question per line in `content/ng/*.jsonl`. Run `npm run questions:validate` for file and line errors or `npm run questions:stats` for the mode split. The dev, start, test and build commands compile the bank automatically. After editing questions during local play, run `npm run questions:compile` to refresh the Worker. See the [Go walkthrough](backend/README.md) for the data format, tests and a first exercise.
 
 Every answer reveal includes a source. See the research notes for [everyday culture](content/ng/culture.md), [music](content/ng/music.md), [film and sport](content/ng/screen.md) and [places, books and institutions](content/ng/knowledge.md). Some records rely on a single secondary source. Recipes, expressions and childhood games can vary by region and household.
 
