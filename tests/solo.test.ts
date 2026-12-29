@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { deck } from '../shared/questions.ts'
+import type { QuizEvent } from '../shared/telemetry.ts'
 import { Solo, useSolo } from '../src/solo.ts'
 
 test('the deck samples distinct questions and preserves each answer when shuffled', () => {
@@ -109,8 +110,20 @@ const trivia = Array.from({ length: 20 }, (_, index) => ({
   correct: 2, explanation: 'C is correct.', source: 'trivia',
 }))
 
+function mockQuestionFetch(
+  t: TestContext,
+  getQuestions: typeof fetch,
+  sendTelemetry: typeof fetch = async () => new Response(null, { status: 204 }),
+) {
+  const request = t.mock.fn(getQuestions)
+  const fetchByRoute: typeof fetch = (url, init) => url === '/api/telemetry'
+    ? sendTelemetry(url, init) : request(url, init)
+  t.mock.method(globalThis, 'fetch', fetchByRoute)
+  return request
+}
+
 test('solo uses API questions, shuffles answers safely and avoids repeats on replay', async t => {
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json(trivia))
+  const request = mockQuestionFetch(t, async () => Response.json(trivia))
   const { solo, startSolo } = useSolo()
   const prompts = new Set<string>()
   for (let game = 0; game < 2; game++) {
@@ -137,7 +150,7 @@ test('solo falls back on network, status, JSON and malformed card failures', asy
     new Response('invalid JSON'), Response.json(trivia, { status: 503 }), Response.json({}),
     Response.json([null, { ...trivia[0], correct: 4 }, { ...trivia[1], options: [1, 2, 3, 4] }]),
   ]
-  t.mock.method(globalThis, 'fetch', async () => {
+  mockQuestionFetch(t, async () => {
     const response = responses.pop()
     if (!response) throw new Error('Offline')
     return response
@@ -159,7 +172,7 @@ test('solo falls back on network, status, JSON and malformed card failures', asy
 
 test('slow solo requests time out into a local game', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  t.mock.method(globalThis, 'fetch', (_url: string, { signal }: RequestInit) =>
+  mockQuestionFetch(t, (_url, { signal } = {}) =>
     new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))))
   const { solo, startSolo } = useSolo()
   const loading = startSolo(true)
@@ -172,7 +185,7 @@ test('slow solo requests time out into a local game', async t => {
 test('a late response cannot override a new solo game after leaving', async t => {
   let complete!: (response: Response) => void
   const late = new Promise<Response>(resolve => { complete = resolve })
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  const request = mockQuestionFetch(t, async () => Response.json([]))
   request.mock.mockImplementationOnce(() => late)
   const { solo, startSolo, cancelSolo } = useSolo()
   const loading = startSolo(true)
@@ -188,7 +201,7 @@ test('a late response cannot override a new solo game after leaving', async t =>
 })
 
 test('a partial response fills the remaining rounds locally', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json([trivia[0], trivia[0], null]))
+  mockQuestionFetch(t, async () => Response.json([trivia[0], trivia[0], null]))
   const { solo, startSolo } = useSolo()
   await startSolo(false)
   const quiz = solo.value!
@@ -207,12 +220,20 @@ test('a partial response fills the remaining rounds locally', async t => {
 
 test('a custom quiz offers the actual distinct match count and starts the timer only on acceptance', async t => {
   const settings = { count: 20, seconds: 30, categories: ['science'], difficulties: ['easy'], tags: ['science:physics'] }
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([trivia[0], trivia[1], trivia[0]]))
+  const events: QuizEvent[] = []
+  const request = mockQuestionFetch(t, async () => Response.json([trivia[0], trivia[1], trivia[0]]), async (_url, init) => {
+    assert.equal(init?.method, 'POST')
+    assert.equal(init?.keepalive, true)
+    assert.equal(init?.credentials, 'omit')
+    events.push(JSON.parse(String(init?.body)))
+    return new Response(null, { status: 204 })
+  })
   const game = useSolo()
   await game.startSolo(false, settings)
   assert.deepEqual(JSON.parse(new URL(String(request.mock.calls[0].arguments[0]), 'https://quiz.test').searchParams.get('settings')!), settings)
   assert.equal(game.solo.value, undefined)
   assert.equal(game.offer.value?.cards.length, 2)
+  assert.equal(events.length, 2)
   game.acceptSolo()
   const quiz = game.solo.value as Solo | undefined
   assert.ok(quiz)
@@ -223,12 +244,28 @@ test('a custom quiz offers the actual distinct match count and starts the timer 
     quiz.answer(quiz.state.question!.options.indexOf('C'))
     quiz.next()
   }
+  quiz.next()
   assert.equal(quiz.state.players[0].score, 200)
   assert.equal(request.mock.callCount(), 1)
+  const { attemptId } = events[0]
+  assert.match(attemptId, /^[a-f\d-]{36}$/i)
+  assert.deepEqual(events.map(({ durationMs, ...event }) => {
+    if (event.event === 'quiz_start_resolved') assert.ok(Number.isInteger(durationMs) && durationMs! >= 0)
+    else assert.equal(durationMs, undefined)
+    return event
+  }), [
+    { event: 'quiz_start_requested', attemptId, mode: 'custom' },
+    { event: 'quiz_start_resolved', attemptId, mode: 'custom', outcome: 'shorter_offered', rounds: 2, deckSource: 'provider' },
+    { event: 'quiz_finished', attemptId, mode: 'custom', rounds: 2 },
+  ])
 })
 
 test('filtered failures never silently fall back and changing filters invalidates a shorter offer', async t => {
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  const events: QuizEvent[] = []
+  const request = mockQuestionFetch(t, async () => Response.json([]), async (_url, init) => {
+    events.push(JSON.parse(String(init?.body)))
+    return new Response(null, { status: 204 })
+  })
   request.mock.mockImplementationOnce(async () => Response.json(trivia.slice(0, 1)))
   const game = useSolo()
   const settings = { count: 5, seconds: 0, categories: ['history'], difficulties: [], tags: [] }
@@ -242,4 +279,34 @@ test('filtered failures never silently fall back and changing filters invalidate
   assert.equal(game.solo.value, undefined)
   await game.startSolo(false, { ...settings, categories: [], count: 20 })
   assert.equal((game.solo.value as Solo | undefined)?.state.total, 20)
+  request.mock.mockImplementationOnce(async () => { throw new Error('Offline') })
+  game.cancelSolo()
+  await game.startSolo(false, settings)
+  assert.equal(game.solo.value, undefined)
+  assert.deepEqual(events.filter(event => event.event === 'quiz_start_resolved').map(event => event.outcome),
+    ['shorter_offered', 'no_matches', 'started', 'error'])
+})
+
+test('quick solo starts and finishes while telemetry is pending or unavailable', async t => {
+  const events: QuizEvent[] = []
+  mockQuestionFetch(t, async () => Response.json([]), (_url, init) => {
+    const event = JSON.parse(String(init?.body)) as QuizEvent
+    events.push(event)
+    if (event.event === 'quiz_start_requested') return new Promise(() => {})
+    if (event.event === 'quiz_start_resolved') return Promise.reject(new Error('Offline'))
+    throw new Error('Fetch unavailable')
+  })
+
+  const { solo, startSolo } = useSolo()
+  await startSolo(false)
+  const quiz = solo.value!
+  for (let round = 0; round < 10; round++) {
+    quiz.answer(0)
+    quiz.next()
+  }
+  assert.equal(quiz.state.phase, 'finished')
+  assert.deepEqual(events.map(event => event.event), ['quiz_start_requested', 'quiz_start_resolved', 'quiz_finished'])
+  assert.ok(events.every(event => event.mode === 'quick' && event.attemptId === events[0].attemptId))
+  assert.equal(events[1].outcome, 'started')
+  assert.equal(events[1].deckSource, 'local')
 })
