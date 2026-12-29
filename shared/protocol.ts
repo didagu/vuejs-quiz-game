@@ -16,11 +16,12 @@ export interface State {
   host: string
   me: string
   players: Player[]
-  phase: 'lobby' | 'question' | 'reveal' | 'finished'
+  phase: 'lobby' | 'question' | 'reveal' | 'finished' | 'countdown'
   round: number // one-based
   total: number
   roundId: string
   question?: Question
+  review?: Array<Pick<Card, 'prompt' | 'flag' | 'explanation' | 'reference'> & { answer: string }>
   choice: number | null
   correct?: number
   explanation?: string

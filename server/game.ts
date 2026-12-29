@@ -8,6 +8,8 @@ import { takeMessage, type MessageWindow } from './limits.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
 import type { Card, Player, Reply, State } from '../shared/protocol.ts'
 
+const rematchMs = 3_000
+
 interface Member extends Player {
   token: string
   socketId?: string
@@ -338,8 +340,16 @@ export class QuizRoom extends DurableObject<Timing> {
     room.recent = prepared.recent
     delete room.prepared
     room.round = 0
-    for (const player of room.players) player.score = 0
-    this.begin(room)
+    for (const player of room.players) {
+      player.score = 0
+      player.choice = null
+      player.answered = false
+    }
+    if (room.phase === 'finished') {
+      room.phase = 'countdown'
+      room.roundId = ''
+      room.deadline = Date.now() + rematchMs
+    } else this.begin(room)
   }
 
   private publish(room: Room) {
@@ -347,13 +357,18 @@ export class QuizRoom extends DurableObject<Timing> {
     const players = room.players
       .map(({ id, name, score, online, answered }) => ({ id, name, score, online, answered }))
       .sort((a, b) => b.score - a.score)
+    // Keep the completed deck available across reconnects and settings previews.
+    const review = room.phase === 'finished' ? room.cards.map(card => ({
+      prompt: card.prompt, flag: card.flag, answer: card.options[card.correct],
+      explanation: card.explanation, reference: card.reference,
+    })) : undefined
     const revealed = room.phase === 'reveal'
     const active = room.phase === 'question'
     const settings = room.settings ?? defaultSettings(true)
     for (const member of room.players) {
       if (!member.socketId) continue
       const state: State = {
-        code: room.code, host: room.host, me: member.id, players,
+        code: room.code, host: room.host, me: member.id, players, review,
         phase: room.phase, round: room.round, roundId: room.roundId,
         total: room.phase === 'lobby' ? settings.count : room.cards.length,
         settings, available: room.prepared?.cards.length,
@@ -365,7 +380,7 @@ export class QuizRoom extends DurableObject<Timing> {
         reference: revealed ? card.reference : undefined,
         explanation: revealed ? card.explanation : undefined,
         deadline: room.deadline, now: Date.now(),
-        duration: active ? this.questionMs(room) : revealed ? this.revealMs : 0,
+        duration: active ? this.questionMs(room) : revealed ? this.revealMs : room.phase === 'countdown' ? rematchMs : 0,
       }
       for (const ws of this.ctx.getWebSockets(member.socketId)) {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'state', state }))

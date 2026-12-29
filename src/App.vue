@@ -177,6 +177,10 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
     </div>
     <section class="panel">
       <RoomInvite v-if="game.phase === 'lobby'" :code="game.code" @error="error = $event"/>
+      <div v-else-if="game.phase==='countdown'" class="center" role="status">
+        <h1 tabindex="-1">Rematch starts in</h1>
+        <strong class="headline" data-testid="rematch">{{ Math.ceil(timeLeft / 1000) || 'Go!' }}</strong>
+      </div>
       <div v-else-if="game.phase==='finished'" class="center" data-testid="finished">
         <Trophy class="big" fill="#ffda46"/>
         <h1 tabindex="-1">{{ solo ? 'Quiz complete!' : leaders.length === 1 ? leaders[0].name + ' wins!' : 'Shared victory!' }}</h1>
@@ -191,12 +195,25 @@ watch([() => !!setup.value, mode, () => game.value?.roundId, () => game.value?.p
       <RoomControls v-if="room && (room.phase === 'lobby' || room.phase === 'finished')"
         :room="room" :online-count="onlineCount" :disabled="busy || offline"
         @customize="openSetup" @start="start"/>
+      <button v-if="game.phase==='finished'" class="bare home-link" @click="home"><ArrowLeft/> Back to home</button>
     </section>
     <dialog v-if="room && mobile && inRound" :key="game.roundId" ref="scores" class="score-sheet" aria-label="Leaderboard"
       @click.self="scores?.close()">
+      <button autofocus class="wide mint" @click="scores?.close()">Back to quiz
+        <span role="timer">{{ reveal ? (game.round===game.total ? 'Results' : 'Next') : 'Time left' }} · {{ Math.ceil(timeLeft / 1000) }}s</span>
+      </button>
       <RoomLeaderboard :room="room"/>
-      <button class="wide mint" @click="scores?.close()">Back to quiz</button>
     </dialog>
     <RoomLeaderboard v-else-if="room" :room="room"/>
+    <details v-if="game.review?.length" class="panel review">
+      <summary>Review answers ({{ game.review.length }})</summary>
+      <article v-for="(item, index) in game.review" :key="index">
+        <h3>{{ index + 1 }}. {{ item.prompt }}</h3>
+        <img v-if="item.flag" :src="`/flags/${item.flag}.svg`" width="96" alt="Flag from the question">
+        <p><strong>{{ item.answer }}</strong></p>
+        <p>{{ item.explanation }}</p>
+        <a v-if="item.reference?.startsWith('https://')" :href="item.reference" target="_blank" rel="noopener noreferrer">View question source</a>
+      </article>
+    </details>
   </main>
 </template>

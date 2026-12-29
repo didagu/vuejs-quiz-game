@@ -28,5 +28,5 @@ const startLabel = computed(() => {
     <button v-if="isHost" class="small setup-trigger" data-testid="custom-live" :disabled="disabled" @click="emit('customize')"><SlidersHorizontal/> Customize quiz</button>
   </div>
   <button v-if="isHost" class="mint wide" data-testid="start" :disabled="disabled || onlineCount < 2" @click="emit('start')">{{ startLabel }}<ArrowRight/></button>
-  <p v-else class="center" role="status">Waiting for the host to start…</p>
+  <p v-else class="center" role="status">Waiting for the host to start{{ room.phase === 'finished' ? ' a rematch' : '…' }}</p>
 </template>

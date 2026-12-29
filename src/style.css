@@ -151,7 +151,13 @@ header:has(~ .in-round) { padding-block: clamp(10px, 2svh, 24px) }
 .in-round .scores { font-size: inherit; text-decoration: underline; text-underline-offset: 3px }
 .score-sheet { max-height: 88dvh; padding: 16px }
 .score-sheet .panel { border: 0; padding: 0; box-shadow: none; margin-bottom: 16px }
-.score-sheet .wide { position: sticky; bottom: 0 }
+.score-sheet .wide { position: sticky; top: 0; margin-bottom: 20px; font-size: .94rem; padding: .75rem }
+.score-sheet { width: min(94%, 480px); max-width: none }
+.review { grid-column: 1/-1 }
+.review summary { cursor: pointer; font-weight: 800; font-size: 1.2rem }
+.review article { border-top: 2px solid #211d3126; margin-top: 1rem }
+.review p { margin: .5rem 0 }
+.home-link { margin: auto; text-decoration: underline }
 @media (min-width: 851px) and (max-height: 720px) {
   header:has(~ .in-round) { padding-block: 6px }
   .in-round > section { padding: 16px 20px }
