@@ -6,11 +6,8 @@ function outside(dialog: HTMLDialogElement, event: MouseEvent) {
   return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
 }
 
-export const backdrop: ObjectDirective<HTMLElement> = {
+export const backdrop: ObjectDirective<HTMLDialogElement> = {
   mounted(dialog) {
-    // The setup dialog becomes a regular page at narrow widths.
-    if (!(dialog instanceof HTMLDialogElement)) return
-
     let start: PointerEvent | undefined
     function reset() { start = undefined }
     dialog.addEventListener('pointerdown', event => {

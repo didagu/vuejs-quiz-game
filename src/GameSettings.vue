@@ -12,12 +12,14 @@ const dialog = ref<HTMLDialogElement>()
     <Settings/><span>Settings</span>
   </button>
   <dialog v-backdrop ref="dialog" aria-labelledby="settings-title">
-    <h2 id="settings-title">Quick Play settings</h2>
-    <label class="setting">
-      <Timer/> Quick Play timer
-      <input type="checkbox" v-model="timed" data-testid="solo-timer">
-    </label>
-    <p>Set a 15-second limit for each Quick Play question. Custom solo and rooms have their own timers.</p>
+    <h2 class="sheet-heading" id="settings-title">Quick Play settings</h2>
+    <div class="sheet-content">
+      <label class="setting">
+        <Timer/> Quick Play timer
+        <input type="checkbox" v-model="timed" data-testid="solo-timer">
+      </label>
+      <p>Set a 15-second limit for each Quick Play question. Custom solo and rooms have their own timers.</p>
+    </div>
     <button class="mint wide" data-testid="done" @click="dialog?.close()"><Check/> Done</button>
   </dialog>
 </template>

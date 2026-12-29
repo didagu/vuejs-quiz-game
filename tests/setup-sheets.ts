@@ -3,8 +3,9 @@ import type { Locator, Page } from 'playwright'
 
 export async function openSetupSheet(page: Page, section: 'categories' | 'packs' | 'rules' | 'topics') {
   await page.getByTestId('setup-' + section).click()
-  const sheet = page.locator('dialog:visible')
+  const sheet = page.locator('dialog:modal:has([data-testid="setup-done"])')
   await sheet.waitFor()
+  assert.equal(await page.locator('dialog:modal').count(), 1)
   return sheet
 }
 

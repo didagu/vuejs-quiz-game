@@ -89,8 +89,8 @@ const progress = computed(() => {
       </button>
     </div>
     <dialog v-backdrop v-if="reveal && hasMore" ref="details" aria-label="Answer explanation">
-      <h2>{{ game.question.options[game.correct!] }}</h2>
-      <p>{{ game.explanation }}</p>
+      <h2 class="sheet-heading">{{ game.question.options[game.correct!] }}</h2>
+      <div class="sheet-content"><p>{{ game.explanation }}</p></div>
       <button class="mint wide" @click="details?.close()">Close</button>
     </dialog>
     <small v-if="game.question.source === 'geography' || game.question.source === 'naija'" class="credit">
