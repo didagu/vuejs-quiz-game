@@ -35,6 +35,10 @@ jobs:
         run: npm run test:browser
         env:
           DEMO_CHROME_CHANNEL: chrome
+      - name: Verify late joins, frozen standings, host changes and rematches
+        run: npm run test:party
+        env:
+          DEMO_CHROME_CHANNEL: chrome
 
   deploy:
     needs: verify
@@ -72,10 +76,19 @@ jobs:
           ./node_modules/.bin/wrangler deploy --message "$GITHUB_SHA"
       - name: Verify the deployed app
         run: |
-          asset=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
-          for attempt in {1..6}; do
-            if curl -fsS --max-time 15 https://quizbolt.didagou.workers.dev/ | grep -Fq "$asset"; then
-              exit 0
+          site=https://quizbolt.didagou.workers.dev
+          script=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
+          style=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.css' dist/index.html)
+          # The HTML can arrive before the new assets during rollout.
+          passes=0
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 15 "$site/" | grep -Fq "$script" &&
+               curl -fsS --max-time 15 "$site$script" | cmp - "dist$script" &&
+               curl -fsS --max-time 15 "$site$style" | cmp - "dist$style"; then
+              passes=$((passes + 1))
+              if [ "$passes" -eq 2 ]; then exit 0; fi
+            else
+              passes=0
             fi
             sleep 5
           done
