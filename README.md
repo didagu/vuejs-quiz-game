@@ -23,7 +23,17 @@ In the lobby, select **Invite friends** to show a locally generated QR code, cop
 
 Live results include the standings and **Review answers** with the correct answers, full explanations and any fact links. Guests can leave directly or wait for the host. Starting a rematch replaces this review with a shared three-second countdown.
 
-Find **About**, **Credits** and **Contact** below the mode picker and on results. How to play also links to Credits. Feedback and correction requests use [public GitHub issues](https://github.com/didagu/quizbolt/issues/new). Omit personal information and room codes.
+Find **About**, **Credits** and **Contact** below the mode picker and on results. How to play also links to Credits. General feedback can also go to [public GitHub issues](https://github.com/didagu/quizbolt/issues/new). Omit personal information and room codes.
+
+## Game night
+
+Join by link, code or QR even after a match starts. With five seconds or more remaining, new players can answer right away. Otherwise they watch until the next regular question. Their score starts at zero. A finished game freezes the standings, awards and personal recap. New arrivals wait for a rematch. **Return to lobby** preserves the room code and settings.
+
+Use **Party settings** to select Classic, Teams or Together. With Teams, players choose Blue or Gold. Together scores the group's accuracy against a target. Classic can break a tie with up to three reserve questions when available. A TV display counts toward room capacity but cannot answer. It can host a game with two other players. Choose a four, eight or fifteen second reveal. Hosts can pause the reveal, continue and remove seats. Guests can signal readiness, and everyone can react during reveals. Device sound effects are optional.
+
+**Daily Naija** deals ten shared questions and resets at Lagos midnight. The first finish counts toward your device streak. **Challenge a friend** makes a seven-day link to a finished solo game. It shares the questions and a self-reported target score, without a player name or answer history. Links always point to the public Worker. Locally created rooms and challenges stay local. **My stats** stores progress, category accuracy and recaps in this browser. Practice replays missed questions without a timer. Leaving a live result to practise frees your seat.
+
+The **Originals** edition includes 240 additional questions across [11 packs](content/originals.md). Choose Family favourites for a hand-written family deck. Use **Suggest a question** or **Report question** from review to send feedback privately. See the [moderation workflow](content/moderation.md) for D1 setup, editorial review and publication.
 
 ## Custom quizzes
 
@@ -35,7 +45,7 @@ Pick any combination of difficulties, categories and up to three topics. Each qu
 
 On mobile, tap **Game settings** to change the length, timer and difficulty. **Done** returns you to the setup screen with your choices. Global has separate **Categories** and **Topics** menus. Naija offers **Quick packs** or **Categories**. In Geography, tap a pack directly on the grid. Select **Play quiz** for solo or **Apply settings** for the room.
 
-The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
+Save a named preset to reuse a setup on this device. The setup screen shows fresh and total counts. For Global, choose **Check available questions** to check the current batch on demand. The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
 
 ## Geography
 
@@ -78,7 +88,7 @@ Two instances of the same SQLite Durable Object class cache batches of up to 50 
 
 A normalized prompt always maps to the same mode. This splits the catalog roughly in half and keeps live keys out of `GET /api/solo`. The room stores the shuffled match before play and reveals each answer after the round closes. A host settings submission prepares a deck once. Starting a prepared match, answering and reconnecting require no additional provider requests. A solo start uses one dynamic Worker request. Each refresh writes a batch and filtered refreshes also update a cache index and may evict one entry. These operations count toward the existing free quotas.
 
-Each room and solo page remembers the last 50 selected prompts. In unfiltered games, unseen local cards fill gaps before any repeats. There are 24 original solo and 12 original live cards. Reloading a solo page or creating a new room starts fresh history. During a provider outage, unfiltered games can still use the original decks. Longer live games may offer a shorter match.
+Each room and solo device remembers up to 4,096 recently selected question IDs. Solo history persists across reloads when browser storage is available. Room history lasts through rematches and lobby resets. In unfiltered games, unseen local cards fill gaps before any repeats. There are 24 original solo and 12 original live cards. Creating a new room starts fresh history. Enable **Fresh only** to shorten a game instead of repeating questions. When the pool is exhausted, disable **Fresh only** or change filters. During a provider outage, unfiltered games can still use the original decks. Longer live games may offer a shorter match.
 
 ## Verification
 
@@ -86,6 +96,12 @@ Each room and solo page remembers the last 50 selected prompts. In unfiltered ga
 npm test
 npm run deploy:check
 DEMO_CHROME_CHANNEL=chrome npm run test:browser
+DEMO_CHROME_CHANNEL=chrome npm run test:deck-flow
+DEMO_CHROME_CHANNEL=chrome npm run test:party
+DEMO_CHROME_CHANNEL=chrome npm run test:social
+DEMO_CHROME_CHANNEL=chrome npm run test:originals
+DEMO_CHROME_CHANNEL=chrome npm run test:community
+npm run test:moderation
 # With the local game running in another terminal
 DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
@@ -99,6 +115,8 @@ The catalogue tests check every Naija prompt, fact key, option set, citation for
 
 The tests run against a local Worker with isolated storage. The deployment check type-checks browser and Worker code, builds the assets and bundles the Worker without publishing. For bundled Chromium, run `npx playwright install chromium` once and omit the channel variable. Set `DEMO_URL` for another address. The demo reads WebSocket frames in desktop and mobile browser contexts, checks matching deadlines, disconnects and restores the guest, compares scores and exercises both solo modes. Screenshots go in the ignored `evidence/` folder.
 
+The feedback endpoint stores proposals and reports separately in D1. Provision the binding and apply the migration before the first deployment. The public endpoints cannot read the queue. Daily quizzes and solo links use a separate Durable Object binding. Use disposable rooms for hosted verification. Running the hosted social test creates two challenges that expire automatically.
+
 ## Playtest logs
 
 Open **Workers & Pages → quizbolt → Observability** in Cloudflare after the deployment. Search for `quiz_start_requested`, `quiz_start_resolved`, or `quiz_finished`. Search for an `attemptId` to see the events for one start. When running Wrangler locally, the same events appear as JSON in the terminal.
@@ -107,7 +125,7 @@ Open **Workers & Pages → quizbolt → Observability** in Cloudflare after the 
 - **Resolved** reports whether the attempt started, offered a shorter quiz, found no matches, or failed. When a deck is available, the event can include the available round count and whether the cards came from the provider, local decks, or both. This measures question preparation after pressing Play.
 - **Finished** counts a completed quiz once per solo attempt or multiplayer match. A shorter live offer needs another host Start. For solo, accepting a shorter offer keeps the original attempt ID.
 
-Solo events are sent from the browser on a best-effort basis and can be lost if the tab closes or the connection fails. For family playtests, treat the counts as approximate. The events omit player names, room codes, session tokens, question text, and answers. Routine request logs are disabled because WebSocket URLs contain room codes.
+Room logs include the first time two players are online, plus rematch, pack, round and repeat counts when a game starts. Solo events are sent from the browser on a best-effort basis and can be lost if the tab closes or the connection fails. For family playtests, treat the counts as approximate. The events omit player names, room codes, session tokens, question text, and answers. Routine request logs are disabled because WebSocket URLs contain room codes.
 
 ## Releases
 

@@ -78,7 +78,7 @@ try {
     await openSetup(page)
     const search = dialog.getByTestId('topic-search')
     await search.fill('zzzzzz')
-    assert.match(await dialog.getByRole('status').innerText(), /No matching topics/)
+    assert.match(await dialog.getByRole('status').filter({ hasText: 'No matching topics' }).innerText(), /No matching topics/)
     await search.press('Escape')
     assert.equal(await search.inputValue(), '')
     assert.ok(await dialog.isVisible())

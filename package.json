@@ -26,7 +26,15 @@
     "test:go": "node backend/go.mjs vet ./... && node backend/go.mjs test ./...",
     "test:ux": "tsx tests/ux.e2e.ts",
     "test:invites": "tsx tests/invites.e2e.ts",
-    "test:browser": "tsx tests/browser-smoke.ts"
+    "test:browser": "tsx tests/browser-smoke.ts",
+    "test:party": "tsx tests/party.e2e.ts",
+    "test:deck-flow": "tsx tests/deck-flow.e2e.ts",
+    "community": "tsx scripts/community.ts",
+    "test:social": "tsx tests/social.e2e.ts",
+    "test:community": "tsx tests/community.e2e.ts",
+    "test:moderation": "tsx tests/moderation.e2e.ts",
+    "test:originals": "tsx tests/originals.e2e.ts",
+    "test:decks": "tsx tests/decks.e2e.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",
