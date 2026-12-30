@@ -6,7 +6,7 @@ import qrcode from 'qrcode-generator'
 const props = defineProps<{ code: string }>()
 const dialog = ref<HTMLDialogElement>()
 const notice = ref('')
-const link = computed(() => new URL('/?room=' + props.code, location.origin).href)
+const link = computed(() => 'https://quizbolt.didagou.workers.dev/?room=' + props.code)
 const caption = computed(() => 'Join my QuizBolt room ' + props.code)
 const canShare = !!navigator.share
 const qr = computed(() => {
@@ -48,7 +48,9 @@ async function share() {
     <div class="sheet-actions">
       <button class="small mint" @click="copyLink"><Copy/> Copy link</button>
       <button v-if="canShare" class="small lilac" @click="share">Share</button>
-      <a target="_blank" rel="noopener noreferrer" :href="'https://wa.me/?text=' + encodeURIComponent(caption + ' ' + link)">WhatsApp</a>
+      <a aria-label="Share on WhatsApp" title="Share on WhatsApp" target="_blank" rel="noopener noreferrer" :href="'https://wa.me/?text=' + encodeURIComponent(caption + ' ' + link)">
+        <img src="/whatsapp.svg" width="26" height="26" alt="">
+      </a>
     </div>
   </dialog>
 </template>
@@ -57,9 +59,9 @@ async function share() {
 .invite-link { min-height: 38px; text-decoration: underline; font-size: .93rem }
 .invite-link svg { width: 18px }
 .invitation { width: min(96%, 435px); text-align: left }
-img { width: min(245px, 100%, 36dvh); image-rendering: pixelated }
+.sheet-content img { width: min(245px, 100%, 36dvh); image-rendering: pixelated }
 input { min-height: 42px; padding: .45rem .7rem; font-size: 16px }
 p { margin: 12px 0 }
 .sheet-actions { display: flex; justify-content: space-evenly; gap: .6rem; align-items: center; flex-wrap: wrap }
-a { color: #383079; font-weight: 800 }
+a { display: grid; place-items: center; width: 46px; height: 46px; background: #087d43; border-radius: 50% }
 </style>

@@ -19,15 +19,32 @@ const mode = ref<'create' | 'join'>()
 const name = ref('')
 const code = ref('')
 const invite = new URL(location.href)
-if (invite.searchParams.has('room')) {
-  const requested = invite.searchParams.get('room')?.trim().toUpperCase() ?? ''
+const requested = invite.searchParams.get('room')?.trim().toUpperCase()
+const switchRoom = ref<HTMLDialogElement>()
+if (requested !== undefined) {
   invite.searchParams.delete('room')
   history.replaceState(history.state, '', invite)
-  if (!offline.value) {
-    mode.value = 'join'
-    if (/^[A-Z0-9]{6}$/.test(requested)) code.value = requested
-    else error.value = 'This invite looks incomplete. Enter the six-character room code.'
+  // Keep the requested code through the initial reconnect. A rejected seat
+  // goes straight to Join, while a valid seat belongs to the player until
+  // they explicitly choose to leave it.
+  const valid = /^[A-Z0-9]{6}$/.test(requested)
+  if (valid) code.value = requested
+  function resolveInvite() {
+    if (!room.value) {
+      mode.value = 'join'
+      error.value = valid ? '' : 'This invite looks incomplete. Enter the six-character room code.'
+    } else if (valid && room.value.code !== requested) {
+      nextTick(() => switchRoom.value?.showModal())
+    }
   }
+  if (offline.value) watch(offline, resolveInvite, { once: true })
+  else resolveInvite()
+}
+
+function acceptInvite() {
+  switchRoom.value?.close()
+  leave()
+  mode.value = 'join'
 }
 
 const { solo, pending, startSolo, cancelSolo, acceptSolo, clearOffer, notice, offer } = useSolo()
@@ -219,6 +236,16 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
 <template>
   <QuizHeader v-if="!info" v-model:timed="timed" :playing="!!game || offline" :solo="!!solo" :disabled="launching" @leave="requestExit" @credits="showInfo('Credits')"/>
   <SiteInfo v-if="info" :section="info" @back="info=undefined"/>
+  <dialog v-backdrop ref="switchRoom" aria-labelledby="switch-title" aria-describedby="switch-description">
+    <h2 class="sheet-heading" id="switch-title">Switch rooms?</h2>
+    <div class="sheet-content">
+      <p id="switch-description">You’re in room {{ room?.code }}. Switching to {{ code }} will give up your current seat.</p>
+    </div>
+    <div class="tools sheet-actions">
+      <button autofocus class="mint" @click="switchRoom?.close()">Stay</button>
+      <button class="peach" @click="acceptInvite">Switch rooms</button>
+    </div>
+  </dialog>
   <dialog v-backdrop ref="exit" aria-labelledby="exit-title" aria-describedby="exit-description">
     <h2 class="sheet-heading" id="exit-title">Leave this {{ solo ? 'quiz' : 'room' }}?</h2>
     <div class="sheet-content">
