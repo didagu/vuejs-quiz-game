@@ -79,7 +79,7 @@ export type Command = Handshake
   | { type: 'configure'; settings: QuizSettings }
   | { type: 'start' | 'leave' | 'pause' | 'continue' | 'reopen' }
   | { type: 'rules'; rules: Rules }
-  | { type: 'remove'; id: string }
+  | { type: 'remove' | 'transfer'; id: string }
   | { type: 'ready'; ready: boolean }
   | { type: 'react'; reaction: string }
   | { type: 'profile'; avatar?: string; spectator?: boolean; team?: Team }

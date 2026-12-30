@@ -366,12 +366,12 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
       <button v-if="game.phase==='finished'" class="bare home-link" @click="home"><ArrowLeft/> Back to home</button>
     </section>
     <dialog v-backdrop v-if="room && mobile && inRound" :key="game.roundId" ref="scores" class="score-sheet" aria-label="Leaderboard">
-      <RoomLeaderboard @command="send" class="sheet-content" :room="room"/>
+      <RoomLeaderboard @command="send" class="sheet-content" :room="room" :disabled="busy || offline"/>
       <button autofocus class="wide mint" @click="scores?.close()">Back to quiz
         <span role="timer">{{ reveal ? (game.round===game.total ? 'Results' : 'Next') : 'Time left' }} · {{ Math.ceil(timeLeft / 1000) }}s</span>
       </button>
     </dialog>
-    <RoomLeaderboard v-else-if="room" :room="room" @command="send"/>
+    <RoomLeaderboard v-else-if="room" :room="room" :disabled="busy || offline" @command="send"/>
     <div v-if="room?.phase==='lobby' && room.host===room.me" id="lobby-start"/>
     <AnswerReview v-if="review?.length" class="panel" :review="review" :progress="progress" :live="!!room"
       :disabled="busy || offline || !!pending" @retry="retry"/>
