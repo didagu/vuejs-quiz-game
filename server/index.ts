@@ -1,4 +1,9 @@
-import { parseSettings, type QuizSettings } from '../shared/settings.ts'
+import { receiveFeedback } from './community.ts'
+import { catalogue } from './catalogue.ts'
+import { deck as soloDeck } from '../shared/questions.ts'
+import { deck as roomDeck } from './questions.ts'
+import { cardKey, historyLimit, identify } from '../shared/sample.ts'
+import { isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
 import { QuizRoom } from './game.ts'
 import { receiveSoloTelemetry } from './telemetry.ts'
 import { checkLimit, type RequestLimits } from './limits.ts'
@@ -7,7 +12,11 @@ import { getCards, type BankEnv } from './bank.ts'
 export { QuestionBank } from './bank.ts'
 export { QuizRoom }
 
-interface Env extends BankEnv, RequestLimits {
+import { certify, socialRoute, type ChallengeEnv } from './challenges.ts'
+export { QuizChallenge } from './challenges.ts'
+
+interface Env extends BankEnv, RequestLimits, ChallengeEnv {
+  COMMUNITY: D1Database
   ROOMS: DurableObjectNamespace<QuizRoom>
 }
 
@@ -20,24 +29,59 @@ function newCode() {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url)
+    if (url.pathname === '/api/community') {
+      const limited = await checkLimit(request, env, 'feedback')
+      return limited ?? receiveFeedback(request, env.COMMUNITY)
+    }
+    if (url.pathname === '/api/daily' || url.pathname.startsWith('/api/challenges')) {
+      const limited = await checkLimit(request, env, request.method === 'POST' ? 'challenge' : 'solo')
+      return limited ?? socialRoute(request, env, url)
+    }
     if (url.pathname === '/api/telemetry') {
       const limited = await checkLimit(request, env, 'telemetry')
       return limited ?? receiveSoloTelemetry(request, url.origin)
     }
-    if (url.pathname === '/api/solo' && request.method === 'GET') {
+    const preview = url.pathname === '/api/availability' && request.method === 'POST'
+    if (preview || (url.pathname === '/api/solo' && ['GET', 'POST'].includes(request.method))) {
       const limited = await checkLimit(request, env, 'solo')
       if (limited) return limited
+      const live = preview && url.searchParams.get('mode') === 'live'
+      let recent: string[] = []
+      if (request.method === 'POST') {
+        const length = Number(request.headers.get('content-length'))
+        if (!length || length > 128 * 1024) return new Response('Invalid length', { status: 400 })
+        const ids: unknown = await request.json().catch(() => null)
+        if (!Array.isArray(ids) || ids.length > historyLimit ||
+            ids.some(id => typeof id !== 'string' || id.length > 64)) {
+          return new Response('Invalid history', { status: 400 })
+        }
+        recent = ids
+      }
       const raw = url.searchParams.get('settings')
       let settings: QuizSettings | undefined
       if (raw !== null) {
         try {
-          settings = parseSettings(JSON.parse(raw), false)
+          settings = parseSettings(JSON.parse(raw), live)
         } catch {
           return new Response('Invalid settings', { status: 400 })
         }
         if (!settings) return new Response('Invalid settings', { status: 400 })
       }
-      return getCards(env, 'solo', settings).then(cards => Response.json(cards, {
+      if (preview) {
+        if (!settings) return new Response('Settings required', { status: 400 })
+        if (!settings.edition || settings.edition === 'global') {
+          // A deliberate preview reuses the same provider cache as Play.
+          const remote = await getCards(env, live ? 'live' : 'solo', settings, recent)
+          const local = isFiltered(settings) ? [] : live ? roomDeck(12) : soloDeck(24)
+          const pool = new Set([...remote, ...local].map(cardKey))
+          const seen = new Set(recent)
+          const fresh = [...pool].filter(id => !seen.has(id)).length
+          return Response.json({ fresh, total: pool.size }, { headers: { 'Cache-Control': 'no-store' } })
+        }
+        const { fresh, total } = catalogue(live ? 'live' : 'solo', settings, recent)
+        return Response.json({ fresh, total }, { headers: { 'Cache-Control': 'no-store' } })
+      }
+      return getCards(env, 'solo', settings, recent).then(async cards => Response.json(await certify(env, cards.map(identify)), {
         headers: { 'Cache-Control': 'no-store' },
       }))
     }

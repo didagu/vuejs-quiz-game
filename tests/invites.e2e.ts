@@ -20,7 +20,7 @@ try {
   assert((await dialog.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)) > 100)
   const whatsapp = dialog.getByRole('link', { name: 'Share on WhatsApp' })
   assert(new URL((await whatsapp.getAttribute('href'))!).searchParams.get('text')?.includes(link))
-  assert(await whatsapp.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth > 0))
+  assert(await whatsapp.locator('img').evaluate(async (img: HTMLImageElement) => { await img.decode(); return img.naturalWidth > 0 }))
   if (process.env.EVIDENCE) await host.screenshot({path: process.env.EVIDENCE+'/invite.png'})
   await guest.goto(localLink)
   assert.equal(await guest.getByTestId('code').inputValue(), code)

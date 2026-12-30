@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { flagDescription } from './flags.ts'
 import { computed, ref, useTemplateRef, watchPostEffect } from 'vue'
 import { ArrowRight, Check, Timer, X } from '@lucide/vue'
 import type { State } from '../shared/protocol.ts'
@@ -33,8 +34,10 @@ watchPostEffect(cleanup => {
   cleanup(() => observer.disconnect())
 })
 
+const seat = computed(() => props.game.players.find(p => p.id === props.game.me))
+const watching = computed(() => seat.value?.spectator || seat.value?.waiting)
 const locked = computed(() =>
-  reveal.value || props.game.choice !== null || props.disabled || (!props.solo && !props.timeLeft),
+  watching.value || reveal.value || props.game.choice !== null || props.disabled || (!props.solo && !props.timeLeft),
 )
 const progress = computed(() => {
   const { duration, round, total } = props.game
@@ -50,7 +53,8 @@ const progress = computed(() => {
     <div class="meta" :class="{ timed: game.duration }"><span class="tag">{{ game.question.category }}</span> <span>{{ game.round }} / {{ game.total }}</span>
       <span v-if="!reveal && game.duration" class="timer" data-testid="countdown"><Timer/>{{ seconds }}s</span>
       <span v-else-if="!solo && reveal" class="timer" data-testid="reveal-compact">
-        {{ lastRound ? 'Results' : 'Next' }} <ArrowRight/> {{ seconds }}s
+        <template v-if="game.paused">Paused</template>
+        <template v-else>{{ lastRound ? 'Results' : 'Next' }} <ArrowRight/> {{ seconds }}s</template>
       </span>
     </div>
     <div class="track" :class="{revealing: reveal && !solo}" aria-hidden="true">
@@ -58,7 +62,7 @@ const progress = computed(() => {
     </div>
     <h1 tabindex="-1" data-testid="prompt">{{ game.question.prompt }}</h1>
     <img v-if="game.question.flag" class="question-flag" data-testid="question-flag"
-      :src="`/flags/${game.question.flag}.svg`" width="208" height="156" alt="National flag to identify">
+      :src="`/flags/${game.question.flag}.svg`" width="208" height="156" :alt="flagDescription(game.question.flag)">
     <div class="answers">
       <button v-for="(option,i) in game.question.options" :key="i" data-testid="answer" :disabled="locked"
         :class="{mint: reveal && i===game.correct, peach: reveal && game.choice===i && i!==game.correct, lilac: !reveal && game.choice===i}"
@@ -69,19 +73,22 @@ const progress = computed(() => {
           <template v-else>{{ 'ABCD'[i] }}</template>
         </b>
         <span>{{ option }}</span>
+        <small v-if="reveal && game.distribution" class="votes" :aria-label="game.distribution[i] + ' votes'">{{ game.distribution[i] }}</small>
       </button>
     </div>
     <div class="response">
       <div role="status" class="feedback" tabindex="-1">
         <template v-if="reveal">
           <div class="outcome">
-            <strong>{{ game.choice===game.correct ? 'Correct! +100' : game.choice===null ? 'Time’s up!' : 'Not quite!' }}</strong>
+            <strong>{{ watching ? 'Answer revealed' : game.choice===game.correct ? 'Correct! +100' : game.choice===null ? 'Time’s up!' : 'Not quite!' }}</strong>
             <button v-if="hasMore" class="bare more" aria-label="Show full explanation"
               @click="details?.showModal()">More</button>
           </div>
           <span class="sr-only">Answer: {{ game.question.options[game.correct!] }}.</span>
           <div ref="explanation" class="explanation">{{ game.explanation }}</div>
         </template>
+        <template v-else-if="seat?.spectator">Answer on your phone · Room {{ game.code }}</template>
+        <template v-else-if="seat?.waiting">{{ game.tieBreak ? 'The tied leaders are playing sudden death.' : 'You’re in! Watch this one and play from the next question.' }}</template>
         <template v-else>{{ game.choice===null ? 'Pick one answer to lock it in.' : 'Answer locked. Waiting for the others…' }}</template>
       </div>
       <button v-if="reveal && solo" class="mint advance" data-testid="next" @click="emit('next')">
@@ -93,7 +100,7 @@ const progress = computed(() => {
       <div class="sheet-content"><p>{{ game.explanation }}</p></div>
       <button class="mint wide" @click="details?.close()">Close</button>
     </dialog>
-    <small v-if="game.question.source === 'geography' || game.question.source === 'naija'" class="credit">
+    <small v-if="game.question.source === 'geography' || game.question.source === 'naija' || game.question.source === 'curated'" class="credit">
       <a v-if="reveal && game.reference?.startsWith('https://')" :href="game.reference"
         target="_blank" rel="noopener noreferrer">View question source</a>
     </small>
@@ -130,6 +137,7 @@ h1 { font-size: clamp(26px, 3.6svh, 34px); line-height: 1.1 }
   justify-content: start; text-align: left; line-height: 1.24; font-size: clamp(16px, 2svh, 18px);
   padding: .55rem .7rem; min-height: clamp(62px, 8svh, 80px);
 }
+.votes { font-size:.82rem; padding:1px 5px; border-radius:8px; background:#211d3115; margin-left:auto }
 .answers button span { overflow-wrap: anywhere; min-width: 0 }
 .answers button:enabled:is(:hover, :active) { transform: none }
 .answers b svg { width: 20px; height: 20px; stroke-width: 3 }

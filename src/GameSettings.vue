@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Check, Settings, Timer, X } from '@lucide/vue'
+import { Check, Settings, Timer, Volume2, X } from '@lucide/vue'
+
+import { soundEnabled } from './sounds.ts'
 
 const timed = defineModel<boolean>('timed', { required: true })
 defineProps<{ disabled: boolean }>()
@@ -22,6 +24,11 @@ const dialog = ref<HTMLDialogElement>()
         <input type="checkbox" v-model="timed" data-testid="solo-timer">
       </label>
       <p>Set a 15-second limit for each Quick Play question. Custom solo and rooms have their own timers.</p>
+      <label class="setting">
+        <Volume2/> Sound effects
+        <input type="checkbox" v-model="soundEnabled" data-testid="sounds">
+      </label>
+      <p>Hear the last three seconds, correct answers and results in solo and live games.</p>
     </div>
     <button class="mint wide" data-testid="done" @click="dialog?.close()"><Check/> Done</button>
   </dialog>

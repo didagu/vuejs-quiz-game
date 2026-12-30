@@ -1,6 +1,6 @@
 // Anonymous guests can share an address. Give each operation a separate budget
 // so opening a new room never consumes a player's reconnect allowance.
-type Operation = 'create' | 'connect' | 'solo' | 'telemetry'
+type Operation = 'feedback' | 'create' | 'connect' | 'challenge' | 'solo' | 'telemetry'
 type Limiter = { limit(options: { key: string }): Promise<{ success: boolean }> }
 
 export interface RequestLimits {
@@ -10,7 +10,7 @@ export interface RequestLimits {
 }
 
 export async function checkLimit(request: Request, env: RequestLimits, operation: Operation) {
-  const limiter = operation === 'create' ? env.ROOM_CREATION
+  const limiter = operation === 'create' || operation === 'feedback' || operation === 'challenge' ? env.ROOM_CREATION
     : operation === 'solo' ? env.SOLO_DECKS : env.PLAYER_REQUESTS
   // Cloudflare sets this header. Requests without it share a fallback bucket.
   const client = request.headers.get('CF-Connecting-IP') || 'unknown'
