@@ -1,35 +1,20 @@
 import { DurableObject } from 'cloudflare:workers'
 import { getCards, type BankEnv } from './bank.ts'
-import { defaultSettings, isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
+import { defaultSettings, isFiltered, parseSettings } from '../shared/settings.ts'
 import { cardKey, mixDeck } from '../shared/sample.ts'
 import { deck } from './questions.ts'
 import { logQuizEvent } from './telemetry.ts'
 import { takeMessage, type MessageWindow } from './limits.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
-import type { Card, Player, Reply, State } from '../shared/protocol.ts'
+import { avatars, reactions, defaultRules, type Card, type Reply, type State } from '../shared/protocol.ts'
+import {
+  allAnswered, balanceTeam, canStart, eligible, extendTie, onlinePlayers, parseRules, personalReview, performanceAwards,
+  publicPlayers, resetScores, scoreRound, validProfile, type Room, type Member,
+} from './room-play.ts'
 
 const rematchMs = 3_000
+const reconnectMs = 90_000
 
-interface Member extends Player {
-  token: string
-  socketId?: string
-  choice: number | null
-}
-interface Room {
-  code: string
-  host: string
-  players: Member[]
-  cards: Card[]
-  recent?: string[]
-  settings?: QuizSettings
-  prepared?: { cards: Card[]; recent: string[] }
-  phase: State['phase']
-  attemptId?: string
-  round: number
-  roundId: string
-  deadline: number
-  expiresAt: number
-}
 interface Connection { id: string; code: string; create: boolean; window?: MessageWindow }
 interface Timing extends BankEnv { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
 type Message = Record<string, unknown>
@@ -44,18 +29,15 @@ function parse(raw: string | ArrayBuffer): Message {
   return {}
 }
 
-function allAnswered(room: Room) {
-  const online = room.players.filter(p => p.online)
-  return online.length > 0 && online.every(p => p.answered)
-}
-
 export class QuizRoom extends DurableObject<Timing> {
   private preparing?: Promise<void>
 
   private questionMs(room: Room) {
     return Number(this.env.QUESTION_MS) || (room.settings ?? defaultSettings(true)).seconds * 1000
   }
-  private get revealMs() { return Number(this.env.REVEAL_MS) || 4_000 }
+  private revealMs(room: Room) {
+    return Number(this.env.REVEAL_MS) || (room.rules ?? defaultRules).revealSeconds * 1000
+  }
 
   fetch(request: Request) {
     const code = request.headers.get('X-Quiz-Code')
@@ -72,7 +54,12 @@ export class QuizRoom extends DurableObject<Timing> {
   }
 
   private begin(room: Room) {
-    if (room.round === room.cards.length) {
+    room.paused = false
+    if (room.round === room.cards.length && !extendTie(room)) {
+      const played = new Set(room.players.filter(p => p.history?.some(c => c !== 'waiting')).map(p => p.id))
+      room.standings = publicPlayers(room).filter(p => played.has(p.id))
+      room.awards = performanceAwards(room)
+      delete room.reserves
       room.phase = 'finished'
       room.deadline = 0
       return
@@ -82,18 +69,17 @@ export class QuizRoom extends DurableObject<Timing> {
     room.phase = 'question'
     room.deadline = Date.now() + this.questionMs(room)
     for (const player of room.players) {
+      player.waiting = !player.online || (!!room.finalists && !room.finalists.includes(player.id))
+      delete player.reaction
       player.choice = null
       player.answered = false
     }
   }
 
   private reveal(room: Room) {
-    const card = room.cards[room.round - 1]
-    for (const player of room.players) {
-      if (player.choice === card.correct) player.score += 100
-    }
+    scoreRound(room)
     room.phase = 'reveal'
-    room.deadline = Date.now() + this.revealMs
+    room.deadline = Date.now() + this.revealMs(room)
   }
 
   private load(reconcile = false) {
@@ -104,6 +90,7 @@ export class QuizRoom extends DurableObject<Timing> {
     // Hibernating sockets, in contrast, remain discoverable through their tags.
     for (const member of room.players) {
       if (member.socketId && !this.ctx.getWebSockets(member.socketId).length) {
+        member.offlineAt = Date.now()
         member.online = false
         delete member.socketId
       }
@@ -142,6 +129,7 @@ export class QuizRoom extends DurableObject<Timing> {
   }
 
   private detach(room: Room, member: Member, leave: boolean) {
+    member.offlineAt = Date.now()
     member.online = false
     delete member.socketId
     if (leave) room.players = room.players.filter(p => p !== member)
@@ -181,30 +169,105 @@ export class QuizRoom extends DurableObject<Timing> {
       } else {
         const name = typeof data.name === 'string' ? data.name.trim().replace(/\s+/g, ' ').slice(0, 24) : ''
         if (!name) return { error: 'Enter a display name.' }
-        if (room.phase !== 'lobby') return { error: 'This room already started. Ask the host for a new room.' }
+        if (!validProfile(data)) return { error: 'Invalid player profile.' }
+        // Give dropped connections time to reclaim a seat before recycling it.
+        room.players = room.players.filter(p => p.online || !p.offlineAt || Date.now() - p.offlineAt < reconnectMs)
         if (room.players.some(p => p.name.toLowerCase() === name.toLowerCase())) {
           return { error: 'That name is taken. Try a different one.' }
         }
         if (room.players.length >= 12) return { error: 'This room is full.' }
         member = {
           id: crypto.randomUUID(), token: crypto.randomUUID(), name,
-          online: true, score: 0, answered: false, choice: null,
+          online: true, score: 0, answered: false, choice: null, streak: 0,
+          avatar: typeof data.avatar === 'string' ? data.avatar
+            : avatars.find(icon => !room.players.some(p => p.avatar === icon)),
+          spectator: data.spectator === true, ready: false,
+          waiting: room.phase === 'finished' || room.phase === 'reveal' || !!room.finalists ||
+            (room.phase === 'question' && room.deadline - Date.now() < 5_000),
+          history: Array(room.round).fill('waiting'),
         }
+        member.team = balanceTeam(room, member)
         room.players.push(member)
       }
       room.expiresAt = 0
+      delete member.offlineAt
+      if (room.phase === 'question' && !room.finalists && room.deadline - Date.now() >= 5_000) {
+        member.waiting = false
+      }
       member.online = true
       member.socketId = socket.id
       if (!room.players.some(p => p.id === room.host && p.online)) room.host = member.id
       return { session: { code: room.code, token: member.token } }
     }
     if (!member) return { error: 'Join the room first.' }
+    const host = room.host === member.id
+    const hostOnly = { error: 'Only the host can do that.' }
     switch (data.type) {
+      case 'remove': {
+        if (!host) return hostOnly
+        const target = room.players.find(p => p.id === data.id)
+        if (!target || target === member) return { error: 'Select another player.' }
+        if (target.socketId) {
+          for (const ws of this.ctx.getWebSockets(target.socketId)) ws.close(4002, 'Removed by host')
+        }
+        this.detach(room, target, true)
+        return {}
+      }
+      case 'pause':
+      case 'continue':
+        if (!host) return hostOnly
+        if (room.phase !== 'reveal') return { error: 'Pause between questions.' }
+        if (data.type === 'continue') {
+          if (!room.paused) return { error: 'The game is running.' }
+          this.begin(room)
+        } else {
+          room.paused = true
+          room.deadline = 0
+        }
+        return {}
+      case 'reopen':
+        if (!host) return hostOnly
+        if (room.phase !== 'finished') return { error: 'Finish the game first.' }
+        room.phase = 'lobby'
+        room.roundId = ''
+        room.round = 0
+        room.cards = []
+        resetScores(room)
+        return {}
+      case 'rules': {
+        if (!host) return hostOnly
+        if (room.phase !== 'lobby') return { error: 'Change rules in the lobby.' }
+        const rules = parseRules(data.rules)
+        if (!rules) return { error: 'Invalid room rules.' }
+        room.rules = rules
+        resetScores(room)
+        return {}
+      }
+      case 'profile':
+        if (room.phase !== 'lobby' || !validProfile(data)) return { error: 'Choose a valid profile in the lobby.' }
+        if (typeof data.avatar === 'string') member.avatar = data.avatar
+        if (typeof data.spectator === 'boolean') member.spectator = data.spectator
+        if (data.team === 'Blue' || data.team === 'Gold') member.team = data.team
+        member.ready = false
+        return {}
+      case 'ready':
+        if (!['lobby', 'finished'].includes(room.phase) || typeof data.ready !== 'boolean' || member.spectator) {
+          return { error: 'Mark ready before the next game.' }
+        }
+        member.ready = data.ready
+        return {}
+      case 'react':
+        if (typeof data.reaction !== 'string' || !reactions.includes(data.reaction) ||
+            Date.now() - (member.reactedAt ?? 0) < 1000) return { error: 'Try another reaction in a moment.' }
+        member.reactedAt = Date.now()
+        member.reaction = data.reaction
+        return {}
       case 'leave':
         this.detach(room, member, true)
         return {}
       case 'answer': {
         if (room.phase !== 'question' || data.roundId !== room.roundId) return { error: 'This question is closed.' }
+        if (!eligible(member)) return { error: 'You are watching this question.' }
         if (member.answered) return { error: 'Your answer is already locked.' }
         const choice = data.choice
         const card = room.cards[room.round - 1]
@@ -244,6 +307,10 @@ export class QuizRoom extends DurableObject<Timing> {
     const advanced = this.advance(room)
     const finish = (current: Room, reply: Reply, changed = advanced) => {
       if (reply.error && !changed) return ack(reply)
+      if (!current.secondJoined && onlinePlayers(current).length >= 2) {
+        current.secondJoined = true
+        console.log(JSON.stringify({ event: 'room_second_player' }))
+      }
       const saved = this.save(current)
       ack(reply)
       this.publish(current)
@@ -267,9 +334,8 @@ export class QuizRoom extends DurableObject<Timing> {
         await this.preparing
         return ack({ error: 'A quiz is already being prepared. Try again.' })
       }
-      if (!configuring && room.players.filter(p => p.online).length < 2) {
-        return finish(room, { error: 'At least two online players are needed.' })
-      }
+      const blocked = !configuring && canStart(room)
+      if (blocked) return finish(room, { error: blocked })
       const settings = configuring ? parseSettings(data.settings, true) : room.settings ?? defaultSettings(true)
       if (!settings) return finish(room, { error: 'Invalid game settings.' })
 
@@ -288,7 +354,11 @@ export class QuizRoom extends DurableObject<Timing> {
       }
       // Other room events can proceed while the question bank responds. Only the
       // same host seat and socket may commit the result to the same game state.
-      this.preparing = getCards(this.env, 'live', settings).then(async remote => {
+      // Request the extra world-mix countries in one pass so reserves never
+      // repeat a country in a different format, even after a rules change.
+      const poolSettings = settings.edition === 'geo' && (!settings.pack || settings.pack === 'world')
+        ? { ...settings, count: settings.count + 3 } : settings
+      this.preparing = getCards(this.env, 'live', poolSettings, room.recent ?? room.cards.map(cardKey)).then(async remote => {
         const current = this.load(true)
         if (!current || current.host !== member.id || ws.readyState !== WebSocket.OPEN ||
             !current.players.some(p => p.id === member.id && p.socketId === socket.id && p.online)) {
@@ -297,18 +367,23 @@ export class QuizRoom extends DurableObject<Timing> {
         if (current.phase !== room.phase || current.roundId !== room.roundId) {
           return ack({ error: 'The game changed while preparing the quiz. Try again.' })
         }
-        if (!configuring && current.players.filter(p => p.online).length < 2) {
-          return ack({ error: 'At least two online players are needed.' })
-        }
+        const blocked = !configuring && canStart(current)
+        if (blocked) return ack({ error: blocked })
         // Previewing different filters must not consume the room's history.
         const recent = [...(current.recent ?? current.cards.map(cardKey))]
-        const cards = mixDeck(remote, isFiltered(settings) ? [] : deck(12), settings.count, recent)
+        const local = isFiltered(settings) ? [] : deck(12)
+        const cards = mixDeck(remote, local, settings.count, recent, settings.freshOnly)
         if (!cards.length) {
           outcome = 'no_matches'
-          return ack({ error: 'No matching questions available. Try broader filters.' })
+          return ack({ error: settings.freshOnly && (remote.length || local.length)
+            ? 'No fresh questions left. Turn off Fresh only or change the filters.'
+            : 'No matching questions available. Try broader filters.' })
         }
         current.settings = settings
-        current.prepared = { cards, recent }
+        const used = new Set(cards.map(cardKey))
+        const reserves = mixDeck(remote.filter(c => !used.has(cardKey(c))), local.filter(c => !used.has(cardKey(c))), 3, [...recent], settings.freshOnly)
+        current.prepared = { cards, recent, reserves }
+        if (configuring || current.phase === 'lobby') for (const p of current.players) p.ready = false
         if (!attempt) return finish(current, {})
         if (cards.length < settings.count) {
           await finish(current, { error: `Only ${cards.length} available. Start again to play this shorter game.` }, true)
@@ -336,15 +411,19 @@ export class QuizRoom extends DurableObject<Timing> {
 
   private startPrepared(room: Room, prepared: NonNullable<Room['prepared']>, attemptId: string) {
     room.attemptId = attemptId
+    const seen = new Set(room.recent ?? [])
+    console.log(JSON.stringify({
+      event: 'room_game', edition: room.settings?.edition ?? 'global', pack: room.settings?.pack,
+      rematch: !!room.games, players: onlinePlayers(room).length,
+      repeats: prepared.cards.filter(c => seen.has(cardKey(c))).length, rounds: prepared.cards.length,
+    }))
+    room.games = (room.games ?? 0) + 1
+    room.reserves = prepared.reserves
     room.cards = prepared.cards
     room.recent = prepared.recent
     delete room.prepared
     room.round = 0
-    for (const player of room.players) {
-      player.score = 0
-      player.choice = null
-      player.answered = false
-    }
+    resetScores(room)
     if (room.phase === 'finished') {
       room.phase = 'countdown'
       room.roundId = ''
@@ -354,25 +433,24 @@ export class QuizRoom extends DurableObject<Timing> {
 
   private publish(room: Room) {
     const card = room.cards[room.round - 1]
-    const players = room.players
-      .map(({ id, name, score, online, answered }) => ({ id, name, score, online, answered }))
-      .sort((a, b) => b.score - a.score)
-    // Keep the completed deck available across reconnects and settings previews.
-    const review = room.phase === 'finished' ? room.cards.map(card => ({
-      prompt: card.prompt, flag: card.flag, answer: card.options[card.correct],
-      explanation: card.explanation, reference: card.reference,
-    })) : undefined
+    const players = publicPlayers(room)
     const revealed = room.phase === 'reveal'
+    const distribution = revealed ? room.distribution : undefined
     const active = room.phase === 'question'
     const settings = room.settings ?? defaultSettings(true)
     for (const member of room.players) {
       if (!member.socketId) continue
       const state: State = {
-        code: room.code, host: room.host, me: member.id, players, review,
+        code: room.code, host: room.host, me: member.id, players,
+        recent: member.id === room.host && ['lobby', 'finished'].includes(room.phase) ? room.recent : undefined,
+        review: room.phase === 'finished' ? personalReview(room, member) : undefined,
+        rules: room.rules ?? defaultRules, standings: room.standings, awards: room.awards, paused: room.paused,
+        teams: room.teams, coop: room.coop, tieBreak: !!room.finalists, distribution,
         phase: room.phase, round: room.round, roundId: room.roundId,
         total: room.phase === 'lobby' ? settings.count : room.cards.length,
         settings, available: room.prepared?.cards.length,
         question: active || revealed ? {
+          questionId: card.questionId, revision: card.revision,
           category: card.category, prompt: card.prompt, options: card.options, source: card.source, flag: card.flag,
         } : undefined,
         choice: member.choice,
@@ -380,7 +458,7 @@ export class QuizRoom extends DurableObject<Timing> {
         reference: revealed ? card.reference : undefined,
         explanation: revealed ? card.explanation : undefined,
         deadline: room.deadline, now: Date.now(),
-        duration: active ? this.questionMs(room) : revealed ? this.revealMs : room.phase === 'countdown' ? rematchMs : 0,
+        duration: active ? this.questionMs(room) : revealed ? this.revealMs(room) : room.phase === 'countdown' ? rematchMs : 0,
       }
       for (const ws of this.ctx.getWebSockets(member.socketId)) {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'state', state }))

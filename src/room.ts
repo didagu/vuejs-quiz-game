@@ -105,7 +105,10 @@ export function useRoom() {
       socket = undefined
       onConfigured = undefined
       online.value = busy.value = false
-      if (code === 4001) {
+      if (code === 4002) {
+        reset()
+        error.value = 'The host removed you from this room.'
+      } else if (code === 4001) {
         reset()
         error.value = 'Your seat moved to another tab.'
       } else if (session.value) {
@@ -117,18 +120,18 @@ export function useRoom() {
     })
   }
 
-  function enter(name: string, code?: string) {
+  function enter(name: string, code?: string, avatar?: string, spectator?: boolean) {
     if (busy.value || session.value) return
     error.value = ''
     if (code === undefined) {
-      connect('new', { type: 'create', name })
+      connect('new', { type: 'create', name, avatar, spectator })
     } else {
       const roomCode = code.trim().toUpperCase()
       if (!/^[A-Z0-9]{6}$/.test(roomCode)) {
         error.value = 'Enter a six-character room code.'
         return
       }
-      connect(roomCode, { type: 'join', name })
+      connect(roomCode, { type: 'join', name, avatar, spectator })
     }
   }
 
@@ -163,5 +166,5 @@ export function useRoom() {
     clearInterval(ticker)
     disconnect()
   })
-  return { room, error, offline, busy, remaining, enter, configure, start, answer, leave }
+  return { room, error, offline, busy, remaining, enter, send, configure, start, answer, leave }
 }

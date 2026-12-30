@@ -624,7 +624,7 @@ test('Naija works with the external provider disabled, keeps live answers privat
     assert.equal(a.correct, undefined)
     assert.equal(a.explanation, undefined)
     assert.ok(a.question)
-    assert.deepEqual(Object.keys(a.question).sort(), ['category', 'options', 'prompt', 'source'])
+    assert.deepEqual(Object.keys(a.question).sort(), ['category', 'options', 'prompt', 'questionId', 'revision', 'source'])
     const row = byPrompt.get(a.question.prompt)!
     assert.equal(modeFor(row.prompt), 'live')
     assert.equal(row.category, 'music')
@@ -642,4 +642,192 @@ test('Naija works with the external provider disabled, keeps live answers privat
     assert.equal(reveal.explanation, row.explanation)
     assert.deepEqual(reveal.players.map(p => p.score), [round * 100, 0])
   }
+})
+
+test('spectator host moderates late seats, pauses reveals and reopens with frozen results', async t => {
+  const connect = await fixture(t, { QUESTION_MS: '3000', REVEAL_MS: '350' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Screen', spectator: true })
+  assert(session)
+  const first = await connect(session.code)
+  assert((await first.send({ type: 'join', name: 'First', avatar: '🐢' })).session)
+  assert.match((await host.send({ type: 'start' })).error ?? '', /two online/)
+  const second = await connect(session.code)
+  assert((await second.send({ type: 'join', name: 'Second' })).session)
+  const rules = { mode: 'teams', goal: 70, suddenDeath: false, revealSeconds: 8 } as const
+  assert.match((await second.send({ type: 'rules', rules })).error ?? '', /host/)
+  assert.deepEqual(await host.send({ type: 'rules', rules }), {})
+  assert.deepEqual(await first.send({ type: 'ready', ready: true }), {})
+  const lobby = await host.stateWhen(s => s.players.some(p => p.ready && p.avatar === '🐢'))
+  assert.deepEqual(lobby.rules, rules)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const one = await first.stateWhen(s => s.phase === 'question')
+  const late = await connect(session.code)
+  assert((await late.send({ type: 'join', name: 'Late' })).session)
+  const waiting = await late.stateWhen(s => s.players.some(p => p.id === s.me && p.waiting))
+  assert.equal(waiting.review, undefined)
+  assert.equal(waiting.distribution, undefined)
+  assert(!waiting.players.some(p => 'choice' in p || 'token' in p || 'history' in p))
+  for (const peer of [late, host]) {
+    assert.match((await peer.send({ type: 'answer', roundId: one.roundId, choice: 2 })).error ?? '', /watching/)
+  }
+  for (let round = 1; round <= one.total; round++) {
+    const question = await first.stateWhen(s => s.phase === 'question' && s.round === round)
+    const answer = { type: 'answer', roundId: question.roundId } as const
+    assert.deepEqual(await first.send({ ...answer, choice: 0 }), {})
+    assert.deepEqual(await second.send({ ...answer, choice: 1 }), {})
+    if (round > 1) assert.deepEqual(await late.send({ ...answer, choice: 2 }), {})
+    const reveal = await host.stateWhen(s => s.phase === 'reveal' && s.round === round)
+    assert.deepEqual(reveal.distribution, [1, 1, +(round > 1), 0])
+    assert.equal(reveal.teams?.reduce((sum, t) => sum + t.score, 0), reveal.players.reduce((sum, p) => sum + p.score, 0))
+    if (round !== 1) continue
+    assert.match((await first.send({ type: 'pause' })).error ?? '', /host/)
+    assert.deepEqual(await host.send({ type: 'pause' }), {})
+    await host.stateWhen(s => s.paused === true && s.deadline === 0)
+    await new Promise(resolve => setTimeout(resolve, 450))
+    assert.deepEqual(await second.send({ type: 'react', reaction: '🔥' }), {})
+    await host.stateWhen(s => s.paused === true && s.players.some(p => p.reaction === '🔥'))
+    assert.deepEqual(await host.send({ type: 'continue' }), {})
+  }
+  const result = await first.stateWhen(s => s.phase === 'finished')
+  assert.equal(result.standings?.length, 3)
+  assert(result.review?.every(r => r.choice === 0 && r.answer === r.options[r.correct]))
+  assert((await second.stateWhen(s => s.phase === 'finished')).review?.every(r => r.choice === 1))
+  assert.equal((await late.stateWhen(s => s.phase === 'finished')).review?.[0].status, 'waiting')
+  const next = await connect(session.code)
+  const queued = await next.send({ type: 'join', name: 'Next' })
+  assert(queued.session)
+  const after = await next.stateWhen(s => s.phase === 'finished')
+  assert.deepEqual(await next.send({ type: 'ready', ready: true }), {})
+  await host.stateWhen(s => s.players.some(p => p.id === after.me && p.ready))
+  assert.deepEqual(after.standings, result.standings)
+  assert(after.players.find(p => p.id === after.me)?.waiting)
+  assert.deepEqual(await host.send({ type: 'remove', id: after.me }), {})
+  assert.equal((await next.closed).code, 4002)
+  const returning = await connect(session.code)
+  assert.match((await returning.send({ type: 'resume', token: queued.session.token })).error ?? '', /expired/)
+  assert.deepEqual(await second.send({ type: 'leave' }), {})
+  const frozen = await host.stateWhen(s => s.phase === 'finished' && s.players.length === 3)
+  assert.deepEqual(frozen.standings, result.standings)
+  assert.deepEqual(await host.send({ type: 'reopen' }), {})
+  const reopened = await late.stateWhen(s => s.phase === 'lobby')
+  assert.equal(reopened.code, session.code)
+  assert.deepEqual(reopened.rules, rules)
+  assert.equal(reopened.review, undefined)
+  assert.equal(reopened.standings, undefined)
+  assert(reopened.players.every(p => !p.score && !p.ready && !p.waiting))
+})
+
+test('a mid-question arrival with enough time scores toward a shared goal', async t => {
+  const connect = await fixture(t)
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  await guest.send({ type: 'join', name: 'Guest' })
+  const rules = { mode: 'coop', goal: 60, suddenDeath: false, revealSeconds: 15 } as const
+  assert.deepEqual(await host.send({ type: 'rules', rules }), {})
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const late = await connect(session.code)
+  await late.send({ type: 'join', name: 'Late' })
+  const { roundId } = await late.stateWhen(s => s.phase === 'question')
+  for (const peer of [host, guest, late]) {
+    assert.deepEqual(await peer.send({ type: 'answer', roundId, choice: 0 }), {})
+  }
+  const reveal = await late.stateWhen(s => s.phase === 'reveal')
+  assert.equal(reveal.duration, 15_000)
+  assert.deepEqual(reveal.coop, { correct: reveal.correct === 0 ? 3 : 0, attempts: 3, goal: 60 })
+  assert(reveal.players.every(p => p.streak === (reveal.correct === 0 ? 1 : 0)))
+})
+
+test('sudden death deals at most three distinct extra questions to tied leaders', async t => {
+  const connect = await fixture(t, { REVEAL_MS: '100' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  await guest.send({ type: 'join', name: 'Guest' })
+  const rules = { mode: 'classic', goal: 70, suddenDeath: true, revealSeconds: 4 } as const
+  assert.deepEqual(await host.send({ type: 'rules', rules }), {})
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const prompts = new Set()
+  for (let i = 1; i <= 8; i++) {
+    const question = await host.stateWhen(s => s.phase === 'question' && s.round === i)
+    assert.equal(question.tieBreak, i > 5)
+    assert.equal(question.total, Math.max(5, i))
+    prompts.add(question.question?.prompt)
+    for (const peer of [host, guest]) {
+      assert.deepEqual(await peer.send({ type: 'answer', roundId: question.roundId, choice: 1 }), {})
+    }
+  }
+  assert.equal(prompts.size, 8)
+  const result = await guest.stateWhen(s => s.phase === 'finished')
+  assert.equal(result.review?.length, 8)
+  assert.equal(result.standings?.[0].score, result.standings?.[1].score)
+})
+
+test('a paused reveal transfers to a new host and an empty paused room still expires', async t => {
+  const connect = await fixture(t, { EMPTY_ROOM_MS: '100' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  const joined = await guest.send({ type: 'join', name: 'Guest' })
+  assert(joined.session)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const { roundId } = await host.stateWhen(s => s.phase === 'question')
+  for (const peer of [host, guest]) await peer.send({ type: 'answer', roundId, choice: 0 })
+  assert.deepEqual(await host.send({ type: 'pause' }), {})
+  host.socket.close()
+  await guest.stateWhen(s => s.host === s.me && s.paused === true)
+  guest.socket.close()
+  await guest.closed
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const returning = await connect(session.code)
+  assert.match((await returning.send({ type: 'resume', token: joined.session.token })).error ?? '', /expired/)
+})
+
+test('Global previews count the same local and provider cards as Play, without exposing questions', async t => {
+  const { defaultSettings } = await import('../shared/settings.ts')
+  const { modeFor } = await import('../server/mode.ts')
+  const { cardKey, promptId } = await import('../shared/sample.ts')
+  const { deck: localLive } = await import('../server/questions.ts')
+  const { deck: localSolo } = await import('../shared/questions.ts')
+  const prompts = Array.from({ length: 8 }, (_, i) => 'A science question number ' + i)
+  let requests = 0
+  const TRIVIA_URL = await provider(t, (_, response) => {
+    requests++
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(prompts.map(text => ({
+      type: 'text_choice', category: 'science', difficulty: 'easy', question: { text },
+      correctAnswer: 'Gold', incorrectAnswers: ['Silver', 'Iron', 'Tin'],
+    }))))
+  })
+  const worker = await unstable_dev('server/index.ts', {
+    local: true, port: 0, persist: false, logLevel: 'error', vars: { TRIVIA_URL },
+    experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
+  })
+  t.after(() => worker.stop())
+  for (const mode of ['live', 'solo'] as const) {
+    const settings = defaultSettings(mode === 'live')
+    const remote = prompts.filter(p => modeFor(p) === mode).map(promptId)
+    const local = (mode === 'live' ? localLive(12) : localSolo(24)).map(cardKey)
+    const recent = [local[0], remote[0]]
+    for (const categories of [[], ['science'], ['music']]) {
+      const query = new URLSearchParams({ mode, settings: JSON.stringify({ ...settings, categories }) })
+      const request = { method: 'POST', body: JSON.stringify(recent) }
+      const preview = await fetch(`http://${worker.address}:${worker.port}/api/availability?` + query, request)
+      assert.equal(preview.status, 200, await preview.clone().text())
+      assert.equal(preview.headers.get('cache-control'), 'no-store')
+      const total = !categories.length ? remote.length + local.length : categories[0] === 'science' ? remote.length : 0
+      const fresh = Math.max(0, total - (categories.length ? 1 : 2))
+      assert.deepEqual(await preview.json(), { fresh, total })
+      if (mode === 'solo') {
+        const play = await fetch(`http://${worker.address}:${worker.port}/api/solo?` + query, request)
+        const cards = await play.json() as { questionId: string; source: string }[]
+        assert(cards.every(card => card.source === 'trivia'))
+        assert.deepEqual(new Set(cards.map(card => card.questionId)), new Set(total ? remote : []))
+      }
+    }
+  }
+  assert.equal(requests, 3, 'Both modes and Play reuse each filter cache')
 })
