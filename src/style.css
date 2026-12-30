@@ -270,3 +270,12 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
     @keyframes sheet-enter { from { transform: translateY(100%) } }
   }
 }
+
+.tv-toggle { display:flex; align-items:center; gap:10px; font-size:.92rem; cursor:pointer }
+.tv-toggle input { width:22px; height:22px; min-height:0; accent-color:#51409c; margin:0 }
+@media(min-width:1000px) {
+  .broadcast { width:min(94%,1700px); grid-template-columns:minmax(0,2.4fr) minmax(300px,1fr) }
+  .broadcast .question h1 { font-size:clamp(32px,3.1vw,58px) }
+  .broadcast .answers button { font-size:clamp(21px,1.8vw,36px); min-height:10svh }
+  .broadcast .strip,.broadcast .round-status,.broadcast aside li { font-size:clamp(18px,1.35vw,26px) }
+}

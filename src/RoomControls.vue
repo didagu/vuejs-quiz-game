@@ -27,7 +27,8 @@ const startLabel = computed(() => {
     <p v-if="hasFewerQuestions" role="status">Only {{ available }} of {{ roomSettings.count }} questions are ready. The host can shorten the game or change the settings.</p>
     <button v-if="isHost" class="small setup-trigger" data-testid="custom-live" aria-haspopup="dialog" :disabled="disabled" @click="emit('customize')"><SlidersHorizontal/> {{ room.phase === 'lobby' ? 'Edit quiz' : 'Customize quiz' }}</button>
   </div>
-  <Teleport v-if="isHost" defer to="#lobby-start" :disabled="room.phase !== 'lobby'">
+  <!-- The lobby target is recreated after results. Remount to resolve the new element. -->
+  <Teleport v-if="isHost" :key="room.phase" defer to="#lobby-start" :disabled="room.phase !== 'lobby'">
     <button class="mint wide" data-testid="start" :disabled="disabled || onlineCount < 2" @click="emit('start')">{{ startLabel }}<ArrowRight/></button>
   </Teleport>
   <p v-else class="center" role="status">Waiting for the host to start{{ room.phase === 'finished' ? ' a rematch' : '…' }}</p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicOrigin } from './publicUrl.ts'
 import { computed, ref } from 'vue'
 import { Share2, Copy, X } from '@lucide/vue'
 import qrcode from 'qrcode-generator'
@@ -6,7 +7,7 @@ import qrcode from 'qrcode-generator'
 const props = defineProps<{ code: string }>()
 const dialog = ref<HTMLDialogElement>()
 const notice = ref('')
-const link = computed(() => 'https://quizbolt.didagou.workers.dev/?room=' + props.code)
+const link = computed(() => publicOrigin + '/?room=' + props.code)
 const caption = computed(() => 'Join my QuizBolt room ' + props.code)
 const canShare = !!navigator.share
 const qr = computed(() => {
@@ -63,5 +64,7 @@ async function share() {
 input { min-height: 42px; padding: .45rem .7rem; font-size: 16px }
 p { margin: 12px 0 }
 .sheet-actions { display: flex; justify-content: space-evenly; gap: .6rem; align-items: center; flex-wrap: wrap }
+.sheet-actions button { white-space: nowrap; padding-inline: .65rem; flex-basis: auto }
+@media(max-width:365px) { .sheet-actions button svg { display:none } }
 a { display: grid; place-items: center; width: 46px; height: 46px; background: #087d43; border-radius: 50% }
 </style>

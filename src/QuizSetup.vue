@@ -4,11 +4,13 @@ import {
   ArrowRight, BookOpen, Brain, Check, Clapperboard, Flag, FlaskConical, Globe,
   GraduationCap, Landmark, Map, MapPin, MessageCircle, Music, RotateCcw, Search, Shuffle, Trophy, Users, Utensils, X,
 } from '@lucide/vue'
-import { categories, defaultSettings, geoPacks, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
+import SetupPresets from './SetupPresets.vue'
+import { curatedPacks, categories, defaultSettings, geoPacks, ngCategories, ngPacks, topics, type QuizSettings } from '../shared/settings.ts'
 import PackArt from './PackArt.vue'
 import SetupSheet from './SetupSheet.vue'
 
 const props = defineProps<{
+  recent: string[]
   initial: QuizSettings
   live: boolean
   mobile: boolean
@@ -28,6 +30,41 @@ const draft = ref<QuizSettings>({ ...props.initial })
 const surface = useTemplateRef<HTMLDialogElement>('surface')
 const saving = computed(() => props.live && props.busy && !props.offline)
 const disabled = computed(() => props.busy || props.offline)
+
+const originals = computed(() => draft.value.edition === 'curated')
+const dynamic = computed(() => !draft.value.edition || draft.value.edition === 'global')
+const counts = ref<{ fresh: number; total: number }>()
+const failed = ref(false)
+const previewGlobal = ref(false)
+// Counts describe the pool, independent of game length, timer and replay policy.
+// Room status updates also resend the same history in a new array.
+const pool = computed(() => {
+  const { edition, pack, categories, difficulties, tags } = draft.value
+  return JSON.stringify([edition, pack, categories, difficulties, tags])
+})
+const history = computed(() => JSON.stringify(props.recent))
+watch(pool, () => { previewGlobal.value = false })
+watch([pool, history, previewGlobal], (_, __, cleanup) => {
+  counts.value = undefined
+  failed.value = false
+  if (dynamic.value && !previewGlobal.value) return
+  const abort = new AbortController()
+  const query = new URLSearchParams({ mode: props.live ? 'live' : 'solo', settings: JSON.stringify(draft.value) })
+  const timer = setTimeout(async () => {
+    try {
+      const response = await fetch('/api/availability?' + query, {
+        method: 'POST', body: history.value, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+      })
+      if (!response.ok) throw new Error()
+      const data = await response.json()
+      if (!Number.isInteger(data.fresh) || !Number.isInteger(data.total)) throw new Error()
+      if (!abort.signal.aborted) counts.value = data
+    } catch {
+      if (!abort.signal.aborted) failed.value = true
+    }
+  }, 220)
+  cleanup(() => { clearTimeout(timer); abort.abort() })
+}, { immediate: true })
 
 const section = ref('')
 function closeSection() {
@@ -69,7 +106,7 @@ const categorySummary = computed(() => {
 const rulesSummary = computed(() => {
   const { count, seconds, difficulties, pack } = draft.value
   const levels = difficulties.map(level => level[0].toUpperCase() + level.slice(1)).join(' + ')
-  return [`${count} questions`, seconds ? `${seconds}s each` : 'No timer', pack === 'nigeria' ? '' : levels || 'Mixed']
+  return [`${count} questions`, seconds ? `${seconds}s each` : 'No timer', originals.value || pack === 'nigeria' ? '' : levels || 'Mixed']
     .filter(Boolean).join(' · ')
 })
 const icons: Record<string, typeof Brain> = {
@@ -107,8 +144,16 @@ function selectEdition(edition: NonNullable<QuizSettings['edition']>) {
   search.value = ''
   change({
     edition, categories: [], tags: [],
-    pack: edition === 'geo' ? 'world' : undefined,
+    pack: edition === 'geo' ? 'world' : edition === 'curated' ? 'family' : undefined,
+    difficulties: edition === 'curated' ? [] : draft.value.difficulties,
   })
+}
+
+function loadPreset(item: QuizSettings) {
+  draft.value = { ...item }
+  search.value = ''
+  surface.value?.querySelector('.setup-body')?.scrollTo(0, 0)
+  emit('changed')
 }
 
 function reset() {
@@ -143,11 +188,11 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
           aria-label="Close settings" :disabled="saving" @click="cancel"><X/></button>
       </div>
       <div class="setup-body" :class="{ 'sheet-content': mobile && !section }">
-        <fieldset :disabled="disabled" :class="{ geography }">
+        <fieldset :disabled="disabled" :class="{ geography: geography || originals }">
           <section class="editions">
             <h2 v-if="!mobile">Edition</h2>
             <div class="row" role="group" aria-label="Edition">
-              <button data-testid="edition-global" :aria-pressed="!naija && !geography" @click="selectEdition('global')">
+              <button data-testid="edition-global" :aria-pressed="dynamic" @click="selectEdition('global')">
                 <Globe v-if="!mobile"/> Global
               </button>
               <button data-testid="edition-ng" :aria-pressed="naija" @click="selectEdition('ng')">
@@ -156,6 +201,14 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               <button data-testid="edition-geo" :aria-pressed="geography" @click="selectEdition('geo')">
                 <Map v-if="!mobile"/> Geography
               </button>
+              <button data-testid="edition-curated" :aria-pressed="originals" @click="selectEdition('curated')">Originals</button>
+            </div>
+          </section>
+          <section v-if="originals" class="packs">
+            <h2>Originals <small>Pick a pack</small></h2>
+            <div class="chips">
+              <button v-for="(label, key) in curatedPacks" :key="key" class="small" :data-testid="'pack-' + key"
+                :aria-pressed="draft.pack === key" @click="change({ pack: key })">{{ label }}</button>
             </div>
           </section>
           <section v-if="geography" class="packs">
@@ -198,7 +251,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
                     @click="change({ seconds: s })">{{ s ? s + 's' : 'Off' }}</button>
                 </div>
               </section>
-              <section v-if="draft.pack !== 'nigeria'">
+              <section v-if="!originals && draft.pack !== 'nigeria'">
                 <h2>Difficulty</h2>
                 <div class="row levels">
                   <button data-testid="difficulty-mixed" :aria-pressed="!draft.difficulties.length"
@@ -209,7 +262,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </section>
             </div>
           </SetupSheet>
-          <SetupSheet v-if="!geography" v-model:active="section" kind="categories" title="Categories" :mobile="mobile" :busy="disabled" :summary="categorySummary">
+          <SetupSheet v-if="!geography && !originals" v-model:active="section" kind="categories" title="Categories" :mobile="mobile" :busy="disabled" :summary="categorySummary">
             <section>
               <h2 v-if="!mobile">Categories <small>Pick one or more</small></h2>
               <small v-else>Pick one or more. {{ naija ? 'Choosing categories replaces your pack.' : '' }}</small>
@@ -224,7 +277,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </div>
             </section>
           </SetupSheet>
-          <SetupSheet v-if="!naija && !geography" v-model:active="section" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
+          <SetupSheet v-if="dynamic" v-model:active="section" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
             :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
             <section class="topics">
               <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
@@ -246,9 +299,27 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </div>
             </section>
           </SetupSheet>
+          <SetupPresets :live="live" :draft="draft" @load="loadPreset"/>
         </fieldset>
       </div>
       <div class="setup-footer">
+        <div class="availability">
+          <span role="status" data-testid="availability">
+            <button v-if="dynamic && !previewGlobal" type="button" class="bare preview-global" data-testid="check-availability"
+              :disabled="disabled" @click="previewGlobal=true">Check available questions</button>
+            <template v-else-if="counts">
+              {{ counts.fresh }} fresh · {{ counts.total }} {{ dynamic ? 'in this batch' : 'total' }}{{ draft.pack === 'world' ? ' countries' : '' }}
+              <template v-if="!counts.total"> · Change filters</template>
+              <template v-else-if="counts.fresh < draft.count">
+                · {{ draft.freshOnly ? counts.fresh ? 'Shorter game' : 'Allow repeats or change filters' :
+                  counts.total < draft.count ? 'Shorter game' : 'Includes repeats' }}
+              </template>
+            </template>
+            <template v-else>{{ failed ? 'Counts unavailable. Try playing.' : 'Checking questions…' }}</template>
+          </span>
+          <label><input type="checkbox" data-testid="fresh-only" :disabled="disabled" :checked="!!draft.freshOnly"
+            @change="change({ freshOnly: !draft.freshOnly })"/> Fresh only</label>
+        </div>
         <p v-if="offline" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
         <p v-else-if="notice" class="notice" data-testid="setup-notice" role="alert">{{ notice }}</p>
         <div class="actions">
@@ -256,7 +327,7 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
           <span v-if="!mobile && !available" class="summary">{{ rulesSummary }}</span>
           <button v-if="!live && available" class="lilac" data-testid="setup-accept" :disabled="disabled"
             @click="emit('accept')">Play {{ available }} {{ available === 1 ? 'question' : 'questions' }}</button>
-          <button class="mint" data-testid="setup-submit" :disabled="disabled" @click="emit('submit', { ...draft })">
+          <button class="mint" data-testid="setup-submit" :disabled="disabled || (!!counts && !dynamic && (!counts.total || (!!draft.freshOnly && !counts.fresh)))" @click="emit('submit', { ...draft })">
             {{ offline ? 'Reconnecting…' : busy ? (live ? 'Saving…' : 'Loading questions…') : live ? 'Apply settings' : 'Play quiz' }} <ArrowRight/>
           </button>
         </div>
@@ -313,9 +384,9 @@ h2 small { font: 600 .82rem 'DM Sans Variable', sans-serif; letter-spacing: norm
 .editions, .packs, .topics { grid-column: 1 / -1 }
 .editions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.4rem }
 .editions h2 { margin: 0 }
-.editions .row { flex: 1 1 19rem; max-width: 26rem }
+.editions .row { flex: 1 1 19rem; max-width: 34rem }
 .editions button { min-width: 0; padding-inline: .4rem; gap: .35rem; white-space: nowrap }
-.editions button:last-child { flex-grow: 1.45 }
+.editions button:nth-child(3) { flex-grow: 1.45 }
 .editions button svg { width: 18px; height: 18px }
 .editions button[data-testid=edition-ng][aria-pressed=true], .packs button[aria-pressed=true] { background: var(--mint) }
 .geography .rules { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr)) }
@@ -345,7 +416,7 @@ button:disabled { opacity: .65 }
   fieldset { grid-template-columns: minmax(0, 1fr); gap: 14px }
   .editions .row {
     max-width: none; background: var(--paper); border: 2px solid; border-radius: 15px;
-    display: grid; grid-template-columns: 1fr .91fr 1.34fr; padding: 3px; gap: 2px;
+    display: grid; grid-template-columns: 1fr 1fr 1.35fr 1.1fr; padding: 3px; gap: 2px;
   }
   .editions button {
     background: transparent; box-shadow: none; border: 2px solid transparent; border-radius: 10px;
@@ -387,7 +458,12 @@ button:disabled { opacity: .65 }
   .cards { margin-top: .8rem }
   .chips button { min-height: 44px }
 }
+.availability { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .55rem; font-size: .82rem; font-weight: 700 }
+.preview-global { text-decoration: underline; min-height: 44px; text-align: left }
+.availability label { display: flex; align-items: center; min-height: 44px; gap: .4rem; white-space: nowrap; cursor: pointer }
+.availability input { width: 18px; height: 18px; padding: 0; margin: 0; accent-color: var(--ink); appearance: auto }
 @media(max-width: 420px) {
+  .editions .flag { display: none }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media(max-width: 365px), (max-width: 850px) and (max-height: 715px) {
