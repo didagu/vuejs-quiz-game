@@ -19,7 +19,7 @@ Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its
 - **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
 - **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
 
-In the lobby, select **Copy** to share your code. If copying fails, select the code manually. The player list scrolls separately so the host can reach Start. During a round, **More** expands long explanations. On phones, **Scores** shows the remaining time and a shortcut back to play. Browser Back and Leave ask before discarding an active quiz. The room clock continues.
+In the lobby, select **Invite friends** to show a locally generated QR code, copy a link or open WhatsApp. Guests choose a nickname before joining. You can also select **Copy** to share your code. If copying fails, select the code manually. The player list scrolls separately so the host can reach Start. During a round, **More** expands long explanations. On phones, **Scores** shows the remaining time and a shortcut back to play. Browser Back and Leave ask before discarding an active quiz. The room clock continues.
 
 Live results include the standings and **Review answers** with the correct answers, full explanations and any fact links. Guests can leave directly or wait for the host. Starting a rematch replaces this review with a shared three-second countdown.
 
@@ -85,6 +85,7 @@ Each room and solo page remembers the last 50 selected prompts. In unfiltered ga
 ```sh
 npm test
 npm run deploy:check
+DEMO_CHROME_CHANNEL=chrome npm run test:browser
 # With the local game running in another terminal
 DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
