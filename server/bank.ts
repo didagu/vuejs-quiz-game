@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Card } from '../shared/protocol.ts'
 import { modeFor, type Mode } from './mode.ts'
-import { naijaCards } from './naija.ts'
-import { geographyCards } from './geography.ts'
+import { catalogue } from './catalogue.ts'
+import { cardKey, freshness, identify } from '../shared/sample.ts'
 import { isFiltered, type QuizSettings } from '../shared/settings.ts'
 import { fetchCards, providerUrl } from './provider.ts'
 
@@ -62,22 +62,23 @@ export class QuestionBank extends DurableObject<BankEnv> {
 
   private available(batch: Batch | undefined, mode: Mode) {
     if (!batch || Date.now() >= batch.expires) return []
-    return batch.cards.filter(card => modeFor(card.prompt) === mode).slice(0, 25)
+    return batch.cards.filter(card => modeFor(card.prompt) === mode)
   }
 }
 
-export async function getCards(env: BankEnv, mode: Mode, settings?: QuizSettings): Promise<Card[]> {
-  if (settings?.edition === 'ng') return naijaCards(mode, settings)
-  if (settings?.edition === 'geo') return geographyCards(mode, settings)
+export async function getCards(env: BankEnv, mode: Mode, settings?: QuizSettings, recent: string[] = []): Promise<Card[]> {
+  if (settings?.edition && settings.edition !== 'global') return catalogue(mode, settings, recent).cards.map(identify)
   if (env.TRIVIA_URL === 'off') return []
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     // Separate queues keep slow filtered requests from delaying ordinary games.
     const filters = settings && isFiltered(settings) ? settings : undefined
-    return await Promise.race([
+    const cards = await Promise.race([
       env.BANK.getByName(filters ? 'filtered' : 'shared').cards(mode, filters),
       new Promise<Card[]>(resolve => { timer = setTimeout(() => resolve([]), 1600) }),
     ])
+    const rank = freshness(recent)
+    return cards.sort((a, b) => rank(cardKey(a)) - rank(cardKey(b))).slice(0, 25).map(identify)
   } catch {
     return []
   } finally {

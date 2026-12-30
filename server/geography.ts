@@ -1,5 +1,5 @@
 import type { Card } from '../shared/protocol.ts'
-import { shuffle } from '../shared/sample.ts'
+import { cardKey, freshness, shuffle } from '../shared/sample.ts'
 import { geoPacks, type QuizSettings } from '../shared/settings.ts'
 import { modeFor, type Mode } from './mode.ts'
 import { world } from './world.ts'
@@ -54,16 +54,32 @@ export function worldCard([code, country, capital, level]: typeof world[number],
   }
 }
 
-export function geographyCards(mode: Mode, settings: QuizSettings): Card[] {
-  if (settings.pack === 'nigeria') return shuffle(states).slice(0, 25).map(row => stateCard(row, mode))
+export function geographyPool(mode: Mode, settings: QuizSettings, recent: string[] = []): Card[] {
+  if (settings.pack === 'nigeria') return states.map(row => stateCard(row, mode))
 
-  // Keep a country's flag and both capital prompts in the same mode.
   const pool = world.filter(([code, , , level]) => modeFor(code) === mode &&
     (!settings.difficulties.length || settings.difficulties.includes(level)))
   const selected = formats.find(key => key === settings.pack)
-  const mix = shuffle(formats)
-  // Deal a balanced mix even for a five-question game. Single-format games
-  // offer extra candidates so mixDeck can prioritize unseen cards on replay.
-  return shuffle(pool).slice(0, selected ? 25 : settings.count)
-    .map((row, i) => worldCard(row, selected ?? mix[i % mix.length]))
+  if (selected) return pool.map(row => worldCard(row, selected))
+
+  // One question per country. Prefer countries with the most unseen formats,
+  // then balance formats among equally fresh choices.
+  const rank = freshness(recent)
+  const groups = shuffle(pool).map(row => {
+    const options = shuffle(formats).map(format => worldCard(row, format))
+    const fresh = options.filter(card => rank(cardKey(card)) < 0)
+    return { options, fresh }
+  }).sort((a, b) => b.fresh.length - a.fresh.length)
+  const counts = new Map<string, number>()
+  const usage = (card: Card) => counts.get(card.category) ?? 0
+  return groups.map(({ options }) => {
+    const [card] = options.sort((a, b) => rank(cardKey(a)) - rank(cardKey(b)) || usage(a) - usage(b))
+    counts.set(card.category, usage(card) + 1)
+    return card
+  })
+}
+
+export function geographyCards(mode: Mode, settings: QuizSettings, recent: string[] = []) {
+  const pool = geographyPool(mode, settings, recent)
+  return !settings.pack || settings.pack === 'world' ? pool.slice(0, settings.count) : pool
 }
