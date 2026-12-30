@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from 'vue'
+import ShareRoom from './ShareRoom.vue'
 import { Check, Copy, Users } from '@lucide/vue'
 
 const props = defineProps<{ code: string; online: number }>()
@@ -27,7 +28,8 @@ async function copyCode() {
       <span class="copy" data-testid="room-code">{{ code }}</span>
       <button class="small" @click="copyCode"><Check v-if="copied"/><Copy v-else/> Copy</button>
     </div>
-    <small role="status">{{ copied ? 'Code copied' : copied === false ? 'Select the code above to copy it manually.' : 'Share this code with friends.' }}</small>
+    <ShareRoom :code="code"/>
+    <small v-if="copied!==undefined" role="status">{{ copied ? 'Code copied' : 'Select the code above to copy it manually.' }}</small>
   </div>
 </template>
 

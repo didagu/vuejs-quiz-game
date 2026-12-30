@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+const url = process.env.DEMO_URL ?? 'http://127.0.0.1:5173'
+const browser = await chromium.launch({ channel: process.env.DEMO_CHROME_CHANNEL })
+try {
+  const host = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+  const guest = await browser.newPage({ viewport: { width: 360, height: 640 } })
+  await host.goto(url)
+  await host.getByTestId('create').click()
+  await host.getByTestId('name').fill('Pat')
+  await host.getByTestId('submit').click()
+  const code = await host.getByTestId('room-code').innerText()
+  await host.evaluate(() => document.fonts.ready)
+  if (process.env.EVIDENCE) await host.screenshot({path: process.env.EVIDENCE+'/lobby-after.png', fullPage:true})
+  await host.getByTestId('invite').click()
+  const dialog = host.getByRole('dialog', { name: 'Invite friends' })
+  const link = await dialog.getByLabel('Room link').inputValue()
+  assert.equal(link, new URL('/?room='+code, url).href)
+  assert((await dialog.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)) > 100)
+  assert(new URL((await dialog.getByRole('link').getAttribute('href'))!).searchParams.get('text')?.includes(link))
+  if (process.env.EVIDENCE) await host.screenshot({path: process.env.EVIDENCE+'/invite.png'})
+  await guest.goto(link)
+  assert.equal(await guest.getByTestId('code').inputValue(), code)
+  assert.equal(new URL(guest.url()).search, '')
+  await guest.getByTestId('name').fill('Sam')
+  await guest.getByTestId('submit').click()
+  assert.equal(await guest.getByTestId('room-code').innerText(), code)
+  await host.keyboard.press('Escape')
+  await host.getByText('2/12 online').waitFor()
+  console.log('Invite, QR image, WhatsApp target, prefill and two-player lobby passed')
+} finally { await browser.close() }

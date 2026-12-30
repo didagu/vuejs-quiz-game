@@ -18,6 +18,17 @@ const { room, error, busy, offline, remaining, enter, leave, answer, configure, 
 const mode = ref<'create' | 'join'>()
 const name = ref('')
 const code = ref('')
+const invite = new URL(location.href)
+if (invite.searchParams.has('room')) {
+  const requested = invite.searchParams.get('room')?.trim().toUpperCase() ?? ''
+  invite.searchParams.delete('room')
+  history.replaceState(history.state, '', invite)
+  if (!offline.value) {
+    mode.value = 'join'
+    if (/^[A-Z0-9]{6}$/.test(requested)) code.value = requested
+    else error.value = 'This invite looks incomplete. Enter the six-character room code.'
+  }
+}
 
 const { solo, pending, startSolo, cancelSolo, acceptSolo, clearOffer, notice, offer } = useSolo()
 onScopeDispose(cancelSolo)
