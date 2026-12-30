@@ -1,5 +1,6 @@
+import type { Result, Run } from './progress.ts'
 import { ref, shallowRef } from 'vue'
-import { mixDeck } from '../shared/sample.ts'
+import { historyLimit, identify, mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
 import { deck } from '../shared/questions.ts'
 import { defaultSettings, geoPacks, isFiltered, type QuizSettings } from '../shared/settings.ts'
@@ -10,8 +11,8 @@ function isCard(value: unknown, settings: QuizSettings): value is Card {
   if (!value || typeof value !== 'object') return false
   const card = value as Partial<Card>
   const hasText = (text: unknown) => typeof text === 'string' && text.trim().length > 0
-  const source = settings.edition === 'ng' ? 'naija' : settings.edition === 'geo' ? 'geography' : 'trivia'
-  const sourceMatches = card.source === source && (source === 'trivia' ||
+  const source = settings.edition === 'curated' ? 'curated' : settings.edition === 'ng' ? 'naija' : settings.edition === 'geo' ? 'geography' : 'trivia'
+  const sourceMatches = card.source === source && (source === 'trivia' || source === 'curated' ||
     typeof card.reference === 'string' && card.reference.startsWith('https://'))
   const needsFlag = source === 'geography' && card.category === geoPacks.flags
   if (needsFlag) {
@@ -23,10 +24,10 @@ function isCard(value: unknown, settings: QuizSettings): value is Card {
     typeof card.correct === 'number' && Number.isInteger(card.correct) && card.correct >= 0 && card.correct < 4
 }
 
-async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<Card[] | undefined> {
+async function fetchCards(signal: AbortSignal, settings: QuizSettings, recent: string[]): Promise<Card[] | undefined> {
   try {
     const query = isFiltered(settings) ? '?' + new URLSearchParams({ settings: JSON.stringify(settings) }) : ''
-    const response = await fetch('/api/solo' + query, { signal })
+    const response = await fetch('/api/solo' + query, recent.length ? { signal, method: 'POST', body: JSON.stringify(recent) } : { signal })
     if (!response.ok) return
     const data: unknown = await response.json()
     if (Array.isArray(data)) return data.slice(0, 25).filter(card => isCard(card, settings))
@@ -35,10 +36,20 @@ async function fetchCards(signal: AbortSignal, settings: QuizSettings): Promise<
   }
 }
 
+const historyKey = 'quizbolt.solo.history.v1'
+
+function loadHistory(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
+    if (Array.isArray(saved)) return saved.filter(id => typeof id === 'string' && id.length <= 64).slice(-historyLimit)
+  } catch { /* Storage unavailable. */ }
+  return []
+}
+
 export function useSolo() {
   const solo = ref<Solo>()
   const pending = shallowRef<AbortController>()
-  const recent: string[] = []
+  const recent = loadHistory()
 
   const notice = ref('')
   const offer = shallowRef<{
@@ -54,6 +65,7 @@ export function useSolo() {
     if (!offer.value) return
     const { cards, settings, history, track } = offer.value
     recent.splice(0, recent.length, ...history)
+    try { localStorage.setItem(historyKey, JSON.stringify(recent)) } catch { /* Keep session history. */ }
     solo.value = new Solo(settings.seconds, undefined, cards, () => {
       track({ event: 'quiz_finished', rounds: cards.length })
     })
@@ -70,17 +82,20 @@ export function useSolo() {
     const requestedAt = performance.now()
     track({ event: 'quiz_start_requested' })
     const timeout = setTimeout(() => request.abort(), 3000)
-    const remote = await fetchCards(request.signal, settings)
+    const remote = await fetchCards(request.signal, settings, recent)
     clearTimeout(timeout)
     // Leaving the screen cancels the game. A timeout still starts a local quiz.
     if (pending.value !== request) return
     pending.value = undefined
     const history = [...recent]
-    const cards = mixDeck(remote ?? [], isFiltered(settings) ? [] : deck(24), settings.count, history)
+    const local = isFiltered(settings) ? [] : deck(24)
+    const cards = mixDeck(remote ?? [], local, settings.count, history, settings.freshOnly)
     const durationMs = Math.round(performance.now() - requestedAt)
     if (!cards.length) {
       track({ event: 'quiz_start_resolved', outcome: remote ? 'no_matches' : 'error', durationMs })
-      notice.value = 'No matching questions are available right now. Try broader filters or Quick Play.'
+      notice.value = settings.freshOnly && (remote?.length || local.length)
+        ? 'No fresh questions left. Turn off Fresh only or change the filters.'
+        : 'No matching questions are available right now. Try broader filters or Quick Play.'
       return
     }
     const shorter = cards.length < settings.count
@@ -103,17 +118,20 @@ export function useSolo() {
     solo.value = undefined
   }
 
-  return { solo, pending, startSolo, cancelSolo, offer, notice, acceptSolo, clearOffer }
+  return { recent, solo, pending, startSolo, cancelSolo, offer, notice, acceptSolo, clearOffer }
 }
 
 export class Solo {
   readonly state: State
+  readonly id = globalThis.crypto?.randomUUID?.() ?? String(Date.now())
+  private readonly review: Result[] = []
 
   constructor(
     timed: boolean | number = false,
     private readonly clock = () => performance.now(),
     private readonly cards = deck(10),
     private readonly onFinish?: () => void,
+    readonly run?: Run,
   ) {
     this.state = {
       code: '',
@@ -150,6 +168,8 @@ export class Solo {
     const card = this.cards[this.state.round - 1]
     const player = this.state.players[0]
     if (choice === card.correct) player.score += 100
+    this.review.push({ ...card, choice, answer: card.options[card.correct],
+      status: choice === null ? 'missed' : choice === card.correct ? 'correct' : 'wrong' })
     player.answered = true
     this.state.choice = choice
     this.state.correct = card.correct
@@ -162,6 +182,7 @@ export class Solo {
     if (this.state.phase !== 'reveal') return
 
     if (this.state.round === this.state.total) {
+      this.state.review = this.review
       this.state.phase = 'finished'
       this.onFinish?.()
       return
@@ -172,9 +193,9 @@ export class Solo {
   }
 
   private showQuestion(): void {
-    const { category, prompt, options, source, flag } = this.cards[this.state.round - 1]
+    const { category, prompt, options, source, flag, questionId, revision } = identify(this.cards[this.state.round - 1])
     this.state.roundId = `solo-${this.state.round}`
-    this.state.question = { category, prompt, options, source, flag }
+    this.state.question = { category, prompt, options, source, flag, questionId, revision }
     this.state.now = this.clock()
     this.state.deadline = this.state.duration ? this.state.now + this.state.duration : 0
     this.state.choice = null
