@@ -24,9 +24,11 @@ const help = ref<HTMLDialogElement>()
       <h2 id="instructions">How to play</h2>
     </div>
     <div class="sheet-content">
-      <p><b>With friends</b> · Create a room and give friends the six-character code. Open a second tab to try it together. The host starts when at least two players are online.</p>
-      <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Correct answers earn 100 points. A tie means a shared win.</p>
-      <p><b>Solo</b> · Quick Play gives you ten questions with an optional 15-second timer. Customize a quiz to choose the length, timer and topics. Select an answer to see the correct one, then move on when ready.</p>
+      <p><b>With friends</b> · Share your room link, QR code or six-character code. Two players can start. Joining late? Play the current question if at least five seconds remain, or start on the next one.</p>
+      <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Correct answers earn 100 points. Ties share the win unless the host enables sudden death.</p>
+      <p><b>Party settings</b> · Play individually, form two teams or work toward a shared goal. A TV can host without scoring. Pause during an answer reveal to discuss it.</p>
+      <p><b>Fresh questions</b> · Check the count before playing. If you run out, switch off Fresh only to replay older questions.</p>
+      <p><b>Solo</b> · Quick Play gives you ten questions with an optional 15-second timer. Customize a quiz to choose the length, timer and topics. Select an answer to see the correct one, then move on when ready. Challenge friends from results or play Daily Naija together from different places.</p>
     </div>
     <div class="sheet-actions">
       <button class="small" @click="help?.close(); emit('credits')">Credits</button>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CommunityQuestion from './CommunityQuestion.vue'
 import { ArrowLeft } from '@lucide/vue'
 
 export type Section = 'About' | 'Credits' | 'Contact'
@@ -11,9 +12,9 @@ defineEmits<{ back: [] }>()
     <button class="bare" @click="$emit('back')"><ArrowLeft/> Back</button>
     <h1 tabindex="-1">{{ section }}</h1>
     <template v-if="section === 'About'">
-      <p>QuizBolt is a trivia game for solo players, friends and families. Try ten questions in Quick Play or build a custom quiz with Global, Naija or Geography questions.</p>
+      <p>QuizBolt is a trivia game for solo players, friends and families. Try ten questions in Quick Play or build a custom quiz with Global, Naija, Geography or Originals questions.</p>
       <p>To play together, create a room and share its six-character code. Up to 12 people can play on their own devices. Once two people are online, the host can start.</p>
-      <p>Each correct answer earns 100 points. Tied players share the win.</p>
+      <p>Each correct answer earns 100 points. Tied players share the win by default.</p>
     </template>
     <template v-else-if="section === 'Credits'">
       <h2>Global</h2>
@@ -31,13 +32,18 @@ defineEmits<{ back: [] }>()
       <p>QuizBolt turns state and capital pairs into questions in both directions, excluding the Federal Capital Territory.
         See <a href="https://en.wikipedia.org/wiki/States_of_Nigeria">States of Nigeria</a> on Wikipedia
         (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>).</p>
+      <h2>Originals</h2>
+      <p>QuizBolt writes these family and Nigerian culture questions. See the <a href="https://github.com/didagu/quizbolt/blob/master/content/originals.md" target="_blank" rel="noopener noreferrer">pack notes</a>.</p>
       <h2>Naija</h2>
       <p>QuizBolt writes questions and explanations using
         <a href="https://github.com/didagu/quizbolt/tree/master/content/ng">multiple references</a>.
         Each source has its own terms. Follow the link after an answer to check the original facts.</p>
     </template>
     <template v-else>
-      <p>Have feedback or spotted a wrong answer? Include the question, the correction and a source we can check.</p>
+      <h2>Help improve the questions</h2>
+      <p>Spotted a mistake? Open Review answers after a quiz and choose Report question. You can also find your last quiz in My stats.</p>
+      <CommunityQuestion/>
+      <h2>Other feedback</h2>
       <p><strong>GitHub issues are public.</strong> Leave out personal details, player names and room codes. You’ll need a GitHub account to post.</p>
       <p><a href="https://github.com/didagu/quizbolt/issues/new" target="_blank" rel="noopener noreferrer">Open a public GitHub issue ↗</a></p>
       <p><a href="https://github.com/didagu/quizbolt/security/advisories/new" target="_blank" rel="noopener noreferrer">Report a security issue privately on GitHub ↗</a></p>
