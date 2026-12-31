@@ -91,7 +91,7 @@ watch(() => props.mobile, async () => {
 const geography = computed(() => draft.value.edition === 'geo')
 const geographyPacks = [
   { key: 'world', icon: Shuffle, description: 'Flags, countries and capitals' },
-  { key: 'flags', icon: Flag, description: 'Which country flies this flag?' },
+  { key: 'flags', icon: Flag, description: 'Countries and territories' },
   { key: 'countries', icon: Map, description: 'Name the country from its capital' },
   { key: 'capitals', icon: Landmark, description: 'Name the capital of each country' },
   { key: 'nigeria', icon: MapPin, description: 'Match states and capitals' },
@@ -103,10 +103,15 @@ const categorySummary = computed(() => {
   const { categories, pack } = draft.value
   return categories.map(key => categoryLabels.value[key]).join(', ') || (pack ? 'Choose instead of a pack' : 'Any category')
 })
+const levels = computed(() => draft.value.difficulties.map(level => level[0].toUpperCase() + level.slice(1)).join(' + '))
+const poolUnit = computed(() => {
+  if (!geography.value) return ''
+  if (draft.value.pack === 'flags') return ' flags'
+  return draft.value.pack === 'nigeria' ? ' states' : ' countries'
+})
 const rulesSummary = computed(() => {
-  const { count, seconds, difficulties, pack } = draft.value
-  const levels = difficulties.map(level => level[0].toUpperCase() + level.slice(1)).join(' + ')
-  return [`${count} questions`, seconds ? `${seconds}s each` : 'No timer', originals.value || pack === 'nigeria' ? '' : levels || 'Mixed']
+  const { count, seconds, pack } = draft.value
+  return [`${count} questions`, seconds ? `${seconds}s each` : 'No timer', originals.value || pack === 'nigeria' ? '' : levels.value || 'Mixed']
     .filter(Boolean).join(' · ')
 })
 const icons: Record<string, typeof Brain> = {
@@ -139,17 +144,26 @@ function change(settings: Partial<QuizSettings>) {
   emit('changed')
 }
 
+// States have no difficulty. Keep the world selection outside the submitted settings.
+let worldLevels: string[] = []
+function selectGeographyPack(pack: keyof typeof geoPacks) {
+  if (pack === draft.value.pack) return
+  if (draft.value.pack !== 'nigeria') worldLevels = draft.value.difficulties
+  change({ pack, difficulties: pack === 'nigeria' ? [] : worldLevels })
+}
+
 function selectEdition(edition: NonNullable<QuizSettings['edition']>) {
   if (edition === (draft.value.edition ?? 'global')) return
   search.value = ''
   change({
     edition, categories: [], tags: [],
     pack: edition === 'geo' ? 'world' : edition === 'curated' ? 'family' : undefined,
-    difficulties: edition === 'curated' ? [] : draft.value.difficulties,
+    difficulties: edition === 'curated' || edition === 'geo' || geography.value ? [] : draft.value.difficulties,
   })
 }
 
 function loadPreset(item: QuizSettings) {
+  worldLevels = []
   draft.value = { ...item }
   search.value = ''
   surface.value?.querySelector('.setup-body')?.scrollTo(0, 0)
@@ -215,10 +229,10 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
             <h2 v-if="!mobile">Geography packs <small>Pick one</small></h2>
             <div class="geo-packs" role="group" aria-label="Geography packs">
               <button v-for="{ key, icon, description } in geographyPacks" :key="key" :data-testid="'pack-' + key"
-                :aria-pressed="draft.pack === key" @click="change({ pack: key, difficulties: key === 'nigeria' ? [] : draft.difficulties })">
+                :aria-pressed="draft.pack === key" @click="selectGeographyPack(key)">
                 <PackArt v-if="mobile" :pack="key"/>
                 <component v-else :is="icon" aria-hidden="true"/>
-                <span>{{ geoPacks[key] }} <small :class="{ 'sr-only': mobile && key !== 'world' }">{{ description }}</small></span>
+                <span>{{ geoPacks[key] }} <small :class="{ 'sr-only': mobile && key !== 'world' && key !== 'flags' }">{{ description }}</small></span>
                 <Check v-if="draft.pack === key" class="tick" aria-hidden="true"/>
               </button>
             </div>
@@ -304,19 +318,26 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
       </div>
       <div class="setup-footer">
         <div class="availability">
-          <span role="status" data-testid="availability">
-            <button v-if="dynamic && !previewGlobal" type="button" class="bare preview-global" data-testid="check-availability"
-              :disabled="disabled" @click="previewGlobal=true">Check available questions</button>
-            <template v-else-if="counts">
-              {{ counts.fresh }} fresh · {{ counts.total }} {{ dynamic ? 'in this batch' : 'total' }}{{ draft.pack === 'world' ? ' countries' : '' }}
-              <template v-if="!counts.total"> · Change filters</template>
-              <template v-else-if="counts.fresh < draft.count">
-                · {{ draft.freshOnly ? counts.fresh ? 'Shorter game' : 'Allow repeats or change filters' :
-                  counts.total < draft.count ? 'Shorter game' : 'Includes repeats' }}
+          <div>
+            <span role="status" data-testid="availability">
+              <button v-if="dynamic && !previewGlobal" type="button" class="bare preview-global" data-testid="check-availability"
+                :disabled="disabled" @click="previewGlobal=true">Check available questions</button>
+              <template v-else-if="counts">
+                {{ counts.fresh }} fresh · {{ counts.total }} {{ dynamic ? 'in this batch' : 'total' }}{{ poolUnit }}
+                <template v-if="!counts.total"> · Change filters</template>
+                <template v-else-if="counts.fresh < draft.count">
+                  · {{ draft.freshOnly ? counts.fresh ? 'Shorter game' : 'Allow repeats or change filters' :
+                    counts.total < draft.count ? 'Shorter game' : 'Includes repeats' }}
+                </template>
               </template>
+              <template v-else>{{ failed ? 'Counts unavailable. Try playing.' : 'Checking questions…' }}</template>
+            </span>
+            <template v-if="geography && draft.pack !== 'nigeria'">
+              <button v-if="levels" class="bare clear-levels" type="button" data-testid="clear-levels"
+                :disabled="disabled" @click="change({ difficulties: [] })">{{ levels }} · Clear difficulty</button>
+              <span v-else> · Mixed</span>
             </template>
-            <template v-else>{{ failed ? 'Counts unavailable. Try playing.' : 'Checking questions…' }}</template>
-          </span>
+          </div>
           <label><input type="checkbox" data-testid="fresh-only" :disabled="disabled" :checked="!!draft.freshOnly"
             @change="change({ freshOnly: !draft.freshOnly })"/> Fresh only</label>
         </div>
@@ -459,6 +480,7 @@ button:disabled { opacity: .65 }
   .chips button { min-height: 44px }
 }
 .availability { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .55rem; font-size: .82rem; font-weight: 700 }
+.clear-levels { display: block; min-height: 44px; text-decoration: underline; text-align: left }
 .preview-global { text-decoration: underline; min-height: 44px; text-align: left }
 .availability label { display: flex; align-items: center; min-height: 44px; gap: .4rem; white-space: nowrap; cursor: pointer }
 .availability input { width: 18px; height: 18px; padding: 0; margin: 0; accent-color: var(--ink); appearance: auto }

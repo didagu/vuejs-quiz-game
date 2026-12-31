@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium, devices, type Page } from 'playwright'
 import type { Card, Question, ServerMessage, State } from '../shared/protocol.ts'
+import { extraFlags } from '../server/extra-flags.ts'
 import { world } from '../server/world.ts'
 import { closeSetupSheet, openSetupSheet, verifyMobileRules } from './setup-sheets.ts'
 
@@ -10,7 +11,7 @@ const output = 'evidence/geography'
 const packs = ['world', 'flags', 'capitals', 'countries', 'nigeria'] as const
 type Pack = typeof packs[number]
 const errors: string[] = []
-const countries = new Map(world.map(([code, country]) => [code, country.replace(/^the /i, '')]))
+const countries = new Map([...world, ...extraFlags].map(([code, country]) => [code, country.replace(/^the /i, '')]))
 const categories = {
   flags: 'World flags',
   capitals: 'World capitals',
@@ -24,6 +25,30 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: `${output}/${name}.png`, fullPage: true, animations: 'disabled' })
 }
 
+async function verifyPackChanges(page: Page, mobile: boolean) {
+  const click = (id: string) => page.getByTestId(id).click()
+  const pool = async (pack: Pack, expected: string) => {
+    await click('pack-' + pack)
+    await page.getByTestId('availability').filter({ hasText: '· ' + expected }).waitFor()
+  }
+  await pool('flags', '210 total flags')
+  const rules = mobile ? await openSetupSheet(page, 'rules') : undefined
+  await (rules ?? page).getByTestId('difficulty-hard').click()
+  if (rules) await closeSetupSheet(rules)
+  const hard = world.filter(row => row[3] === 'hard').length
+  const hardFlags = hard + extraFlags.filter(row => row[2] === 'hard').length
+  await pool('flags', hardFlags + ' total flags')
+  await pool('countries', hard + ' total countries')
+  await pool('capitals', hard + ' total countries')
+  await pool('nigeria', '36 total states')
+  await click('pack-nigeria')
+  await pool('flags', hardFlags + ' total flags')
+  assert.match(await page.getByTestId('clear-levels').innerText(), /Hard/i)
+  await click('clear-levels')
+  await pool('flags', '210 total flags')
+  await pool('world', '156 total countries')
+}
+
 async function setup(page: Page, pack: Pack, live: boolean) {
   await page.getByTestId(live ? 'custom-live' : 'custom-solo').click()
   await page.getByTestId('edition-global').click()
@@ -35,6 +60,7 @@ async function setup(page: Page, pack: Pack, live: boolean) {
   assert.equal(await page.getByTestId('pack-world').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByTestId('topic-search').count(), 0)
   for (const name of packs) await page.getByTestId(`pack-${name}`).waitFor()
+  if (pack === 'flags') await verifyPackChanges(page, mobile)
   if (pack !== 'world') await page.getByTestId(`pack-${pack}`).click()
   assert.equal(await page.getByTestId(`pack-${pack}`).getAttribute('aria-pressed'), 'true')
   const captureSetup = mobile && !live && pack === 'world'
