@@ -30,6 +30,20 @@ async function capture(page: Page, name: string) {
   assert(overflow <= 1, `${name} overflows by ${overflow}px`)
 }
 
+async function checkReplayButton(page: Page) {
+  const ready = page.getByTestId('ready')
+  for (const pressed of [false, true]) {
+    if (pressed) await ready.click()
+    await ready.and(page.locator(`[aria-pressed="${pressed}"]`)).waitFor()
+    const offset = await ready.evaluate(button => {
+      const panel = button.closest('section.panel')!.getBoundingClientRect()
+      const rect = button.getBoundingClientRect()
+      return (rect.left + rect.right - panel.left - panel.right) / 2
+    })
+    assert(Math.abs(offset) <= 1, `Replay button off center by ${offset}px at ${page.viewportSize()?.width}px`)
+  }
+}
+
 async function choose(page: Page, name: string) {
   const option = button(page, name)
   await option.click()
@@ -126,6 +140,8 @@ try {
     await button(tv, 'Continue').click()
   }
   await phase(tv, 'finished')
+  await phase(a, 'finished')
+  await checkReplayButton(a)
   const podium = board.locator('ol')
   const frozen = await podium.innerText()
   assert.equal(await people.count(), 4)
@@ -142,7 +158,7 @@ try {
   assert.equal(await podium.innerText(), frozen)
   await join(b, 'Emeka')
   await b.getByText('You’re in for the next game.').waitFor()
-  await b.getByTestId('ready').click()
+  await checkReplayButton(b)
   await board.getByText(/Next game.*Emeka ✓/).waitFor()
   assert.equal(await podium.innerText(), frozen)
   await capture(b, 'finished-join')
