@@ -54,10 +54,26 @@ export function useRoom() {
   let socket: WebSocket | undefined
   let onConfigured: (() => void) | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  let snapshotTimer: ReturnType<typeof setTimeout> | undefined
   let retryDelay = 250
+  let pendingAnswerUntil = 0
+  let recoveredDeadline = 0
 
   const ticker = setInterval(() => {
-    if (room.value?.duration) clock.value = performance.now() + offset
+    const state = room.value
+    if (!state?.duration) return
+    const now = performance.now()
+    clock.value = now + offset
+    // A sleeping phone can lose frames without receiving a socket close.
+    // Ask for the saved seat, never replay a possibly accepted answer.
+    if (!online.value || !navigator.onLine || document.hidden || state.paused) return
+    const missingAnswer = pendingAnswerUntil > 0 && now >= pendingAnswerUntil
+    const overdue = state.deadline > 0 && state.deadline !== recoveredDeadline && clock.value >= state.deadline + 1500
+    if (missingAnswer || overdue) {
+      if (clock.value >= state.deadline) recoveredDeadline = state.deadline
+      disconnect()
+      resume()
+    }
   }, 100)
   const remaining = computed(() => Math.max(0, (room.value?.deadline ?? 0) - clock.value))
 
@@ -70,9 +86,11 @@ export function useRoom() {
 
   function disconnect() {
     clearTimeout(retry)
+    clearTimeout(snapshotTimer)
     const previous = socket
     socket = undefined
     onConfigured = undefined
+    pendingAnswerUntil = 0
     clearEdits()
     previous?.close()
     online.value = busy.value = false
@@ -81,6 +99,7 @@ export function useRoom() {
   function reset() {
     disconnect()
     room.value = session.value = undefined
+    recoveredDeadline = 0
     saveSession()
     retryDelay = 250
   }
@@ -90,12 +109,27 @@ export function useRoom() {
     if (seat && !socket && navigator.onLine) connect(seat.code, { type: 'resume', token: seat.token })
   }
 
+  function scheduleResume() {
+    retry = setTimeout(resume, retryDelay)
+    retryDelay = Math.min(retryDelay * 2, 4000)
+  }
+
   function connect(path: string, handshake: Handshake) {
     const address = new URL('/ws/' + path, window.location.href)
     address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:'
     const connection = new WebSocket(address)
     socket = connection
     busy.value = true
+    // A transport can open and acknowledge our seat but never deliver the
+    // snapshot that enables play. Keep backing off until we actually see it.
+    function expectSnapshot() {
+      snapshotTimer = setTimeout(() => {
+        if (socket !== connection || online.value) return
+        disconnect()
+        scheduleResume()
+      }, 4000)
+    }
+    if (handshake.type === 'resume') expectSnapshot()
     let handshaking = true
     connection.addEventListener('open', () => {
       if (socket === connection) connection.send(JSON.stringify(handshake))
@@ -115,7 +149,13 @@ export function useRoom() {
             session.value = message.session
             saveSession(message.session)
           }
-          retryDelay = 250
+          if (handshake.type !== 'resume' && session.value) expectSnapshot()
+        } else if (pendingAnswerUntil) {
+          // A successful ack precedes the snapshot with our confirmed choice.
+          if (message.error) {
+            pendingAnswerUntil = 0
+            busy.value = false
+          }
         } else if (editingParty.value) {
           // The server sends a successful ack followed by its snapshot.
           // Keep the draft visible until that snapshot replaces it.
@@ -129,12 +169,19 @@ export function useRoom() {
         }
       } else if (message.type === 'state') {
         const { state } = message
-        if (state.roundId !== room.value?.roundId || state.phase !== room.value?.phase) error.value = ''
+        const changed = state.roundId !== room.value?.roundId || state.phase !== room.value?.phase
+        if (pendingAnswerUntil && (state.choice !== null || changed)) {
+          pendingAnswerUntil = 0
+          busy.value = false
+        }
+        if (changed) error.value = ''
         offset = state.now - performance.now()
         clock.value = state.now
         room.value = state
         if (acknowledged) nextEdit(connection)
         if (!online.value) {
+          clearTimeout(snapshotTimer)
+          retryDelay = 250
           online.value = true
           busy.value = false
         }
@@ -142,7 +189,9 @@ export function useRoom() {
     })
     connection.addEventListener('close', ({ code }) => {
       if (socket !== connection) return
+      clearTimeout(snapshotTimer)
       socket = undefined
+      pendingAnswerUntil = 0
       clearEdits()
       onConfigured = undefined
       online.value = busy.value = false
@@ -153,8 +202,7 @@ export function useRoom() {
         reset()
         error.value = 'Your seat moved to another tab.'
       } else if (session.value) {
-        retry = setTimeout(resume, retryDelay)
-        retryDelay = Math.min(retryDelay * 2, 4000)
+        scheduleResume()
       } else {
         error.value = 'Could not connect to the game server. Try again in a moment.'
       }
@@ -191,6 +239,7 @@ export function useRoom() {
       edits.value = [command]
     } else if (busy.value) return false
     busy.value = true
+    if (command.type === 'answer') pendingAnswerUntil = performance.now() + 2000
     socket.send(JSON.stringify(command))
     return true
   }

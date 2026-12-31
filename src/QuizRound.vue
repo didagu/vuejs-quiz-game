@@ -89,6 +89,8 @@ const progress = computed(() => {
         </template>
         <template v-else-if="seat?.spectator">Answer on your phone · Room {{ game.code }}</template>
         <template v-else-if="seat?.waiting">{{ game.tieBreak ? 'The tied leaders are playing sudden death.' : 'You’re in! Watch this one and play from the next question.' }}</template>
+        <template v-else-if="!solo && game.choice===null && disabled">Syncing with the room…</template>
+        <template v-else-if="!solo && game.choice===null && !timeLeft">Time’s up. Waiting for the room…</template>
         <template v-else>{{ game.choice===null ? 'Pick one answer to lock it in.' : 'Answer locked. Waiting for the others…' }}</template>
       </div>
       <button v-if="reveal && solo" class="mint advance" data-testid="next" @click="emit('next')">

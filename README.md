@@ -18,7 +18,7 @@ Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its
 - **Live** defaults to five rounds of 15 seconds each. Every correct answer earns 100 points plus up to 100 more, rounded to the nearest point based on the fraction of time left when the server receives the answer. Half the time remaining earns 150 points. A wrong or missed answer earns zero. The default reading time is four seconds. Ties share the win.
 - **Solo scoring** follows the same rule. Untimed play uses a 15-second bonus window and still awards 100 points for correct answers after that. New challenges compare total points. Existing links without points use the number correct.
 - **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
-- **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server holds an empty paused game for 24 hours after the last disconnect. Return in the same tab to reclaim your seat. Other empty rooms expire after five minutes. A connected paused room stays open. Leaving explicitly removes the seat.
+- **Recovery** uses per-tab session storage. Refresh in the same tab to reclaim your seat. The room keeps the host role for 10 seconds during a disconnect before handing control to another connected player. Leaving or passing control deliberately takes effect immediately. An unanswered player who disconnects has up to five seconds to return before the others can end the question early. The timer keeps running, and locked answers stay locked. If everyone else drops out, the remaining player can keep going. The server holds an empty paused game for 24 hours after the last disconnect. Return in the same tab to reclaim your seat. Other empty rooms expire after five minutes. A connected paused room stays open. Leaving explicitly removes the seat.
 
 To play nearby, check **Show this lobby nearby** when creating the room or **Show nearby** in the lobby. Friends select **Join a room → Find nearby rooms**, tap the host’s name, enter their own display name and join. The list refreshes every 15 seconds while open. Players can always use an invite or code instead.
 
@@ -113,6 +113,8 @@ DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
 DEMO_CHROME_CHANNEL=chrome npm run test:nearby
 DEMO_CHROME_CHANNEL=chrome npm run test:party-flash
+DEMO_CHROME_CHANNEL=chrome npm run test:host-refresh
+DEMO_CHROME_CHANNEL=chrome npm run test:stalled-room
 npm run test:mobile-topics
 DEMO_CHROME_CHANNEL=chrome npm run test:layout
 DEMO_CHROME_CHANNEL=chrome npm run test:setup
@@ -163,6 +165,6 @@ Cloudflare updates counters asynchronously. These controls reduce bursts, but ea
 
 ### Free quota estimate
 
-A five-round game with four players, each answering once per question, opens four WebSockets. Without reconnects it sends four seat requests, one start and twenty answers. At most ten game alarms fire during normal play, plus cleanup and one additional alarm for each rematch countdown. Browsers display the remaining time from the shared server deadline. Static assets are free. The service writes one room snapshot per accepted change and also updates its alarm.
+A five-round game with four players, each answering once per question, opens four WebSockets. Without reconnects it sends four seat requests, one start and twenty answers. Up to ten question and reveal alarms fire during normal play. Cleanup, rematch countdowns, nearby listings and temporary disconnects can also schedule alarms. Browsers display the remaining time from the shared server deadline. Static assets are free. The service writes one room snapshot per accepted change and also updates its alarm.
 
 [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) includes 100,000 dynamic requests daily and 10 ms of CPU per invocation. [Durable Objects Free](https://developers.cloudflare.com/durable-objects/platform/pricing/) includes 100,000 requests, 13,000 GB-seconds, 5 million SQLite rows read and 100,000 rows written daily. Incoming WebSocket messages count at 20:1 for request billing. A continuously active 95-second match at 128 MB would use about 12 GB-seconds before lobby time. Hibernation can reduce that. These are estimates, not measured billing. Exceeding a free quota can interrupt games until reset.

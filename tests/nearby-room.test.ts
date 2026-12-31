@@ -34,8 +34,8 @@ test('only consenting hosts of joinable lobbies appear in nearby search', { time
       socket.send(JSON.stringify(command))
       return (await ack)[0].detail
     }
-    async function stateWhen(predicate: (state: State) => boolean) {
-      for (let i = 0; i < 100; i++) {
+    async function stateWhen(predicate: (state: State) => boolean, timeout = 2000) {
+      for (let i = 0; i < timeout / 20; i++) {
         const state = snapshots.at(-1)
         if (state && predicate(state)) return state
         await delay(20)
@@ -90,8 +90,11 @@ test('only consenting hosts of joinable lobbies appear in nearby search', { time
   await guest.send(enable)
   assert.deepEqual(await search(), [{ code, host: 'Guest' }])
   guest.socket.close()
-  await host.stateWhen(state => state.host === state.me && !state.nearby)
+  const dropped = await host.stateWhen(state => !state.nearby && state.players.some(p => !p.online))
+  assert.equal(dropped.host, guestId)
   await expectRemoved()
+  const migrated = await host.stateWhen(state => state.host === state.me, 13_000)
+  assert(migrated.now >= dropped.now + 9_900)
 
   await host.send(enable)
   assert.deepEqual(await search(), [{ code, host: 'Host' }])

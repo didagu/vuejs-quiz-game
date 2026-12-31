@@ -29,6 +29,8 @@
     "test:invites": "tsx tests/invites.e2e.ts",
     "test:browser": "tsx tests/browser-smoke.ts",
     "test:nearby": "tsx tests/nearby.e2e.ts",
+    "test:stalled-room": "tsx tests/stalled-room.e2e.ts",
+    "test:host-refresh": "tsx tests/host-refresh.e2e.ts",
     "test:party-flash": "tsx tests/party-flash.e2e.ts",
     "test:party": "tsx tests/party.e2e.ts",
     "test:deck-flow": "tsx tests/deck-flow.e2e.ts",

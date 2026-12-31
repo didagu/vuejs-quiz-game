@@ -4,6 +4,8 @@ import { reactions, type Command, type State } from '../shared/protocol.ts'
 const props = defineProps<{ room: State; disabled: boolean }>()
 const emit = defineEmits<{ command: [command: Command] }>()
 const playing = computed(() => props.room.players.filter(p=>p.online && !p.spectator && !p.waiting))
+const reconnecting = computed(() => playing.value.length > 0 && playing.value.every(p => p.answered) &&
+  props.room.players.some(p => !p.online && !p.spectator && !p.answered))
 const me = computed(() => props.room.players.find(p=>p.id===props.room.me))
 </script>
 
@@ -21,7 +23,8 @@ const me = computed(() => props.room.players.find(p=>p.id===props.room.me))
       <b v-if="room.teams">🔵 {{ room.teams[0].score }} · 🟡 {{ room.teams[1].score }}</b>
       <b v-if="room.coop">Together · {{ room.coop.attempts ? Math.floor(100*room.coop.correct/room.coop.attempts)+'%' : '–' }} of {{ room.coop.goal }}%</b>
       <b v-if="(me?.streak ?? 0)>=3">🔥 {{ me?.streak }} in a row</b>
-      <span v-if="room.phase==='question'">{{ playing.filter(p=>p.answered).length }} / {{ playing.length }} locked in</span>
+      <span v-if="room.phase==='question' && reconnecting" role="status">Waiting for a player to reconnect…</span>
+      <span v-else-if="room.phase==='question'">{{ playing.filter(p=>p.answered).length }} / {{ playing.length }} locked in</span>
     </div>
   </div>
 </template>

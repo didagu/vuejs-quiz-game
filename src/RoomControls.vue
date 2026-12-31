@@ -31,5 +31,6 @@ const startLabel = computed(() => {
   <Teleport v-if="isHost" :key="room.phase" defer to="#lobby-start" :disabled="room.phase !== 'lobby'">
     <button class="mint wide" data-testid="start" :disabled="disabled || onlineCount < 2" @click="emit('start')">{{ startLabel }}<ArrowRight/></button>
   </Teleport>
+  <p v-else-if="room.players.some(p => p.id === room.host && !p.online)" class="center" role="status">Waiting for the host to reconnect…</p>
   <p v-else class="center" role="status">Waiting for the host to start{{ room.phase === 'finished' ? ' a rematch' : '…' }}</p>
 </template>
