@@ -25,7 +25,7 @@ function change(values: Partial<Rules>) {
     </button>
     <button v-else-if="host" class="bare" data-testid="reopen" :disabled="disabled" @click="emit('command',{type:'reopen'})">Return to lobby</button>
     <span v-if="host">{{ room.players.filter(p=>p.online && p.ready).length }} ready</span>
-    <button v-else-if="!me.spectator" class="small" :class="{mint:me.ready}" :aria-pressed="!!me.ready" :disabled="disabled"
+    <button v-else-if="!me.spectator" class="small ready" :class="{mint:me.ready}" :aria-pressed="!!me.ready" :disabled="disabled"
       data-testid="ready" @click="emit('command',{type:'ready',ready:!me.ready})">
       {{ me.ready ? 'Ready ✓' : room.phase==='finished' ? 'Ready to replay' : 'I’m ready' }}
     </button>
@@ -81,6 +81,7 @@ function change(values: Partial<Rules>) {
 <style scoped>
 .party-bar,.row,label { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .party-bar { justify-content:space-between; font-size:.9rem; margin-top:8px }
+.party-bar .ready:only-child { margin-inline:auto }
 .party-bar .bare { text-decoration:underline; min-height:40px }
 .party-bar svg { width:18px }
 @media (max-width:460px) {
