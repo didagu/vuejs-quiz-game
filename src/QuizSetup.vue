@@ -312,15 +312,18 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
               </div>
             </section>
           </SetupSheet>
-          <SetupSheet v-if="dynamic" v-model:active="section" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
-            :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
-            <section class="topics">
-              <h2><template v-if="!mobile">Topics</template> <small>Optional · {{ draft.tags.length }} of 3</small></h2>
-              <label v-if="draft.tags.length < 3">
-                <Search/>
-                <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
-                  placeholder="Search topics" @keydown.esc="if (search) { $event.preventDefault(); search = '' }">
-              </label>
+          <section v-if="dynamic" class="topics">
+            <SetupSheet v-model:active="section" kind="topics" title="Topics" :mobile="mobile" :busy="disabled"
+              :summary="draft.tags.map(key => topics[key]).join(', ') || 'Optional · Choose up to 3'">
+              <template #detail><small>Optional · {{ draft.tags.length }} of 3</small></template>
+              <template #filter>
+                <h2 v-if="!mobile">Topics <small>Optional · {{ draft.tags.length }} of 3</small></h2>
+                <label v-if="draft.tags.length < 3">
+                  <Search/>
+                  <input ref="topicSearch" v-model="search" type="search" aria-label="Search topics" data-testid="topic-search"
+                    placeholder="Search topics" @keydown.esc="if (search) { $event.preventDefault(); search = '' }">
+                </label>
+              </template>
               <div v-if="draft.tags.length" ref="selectedTopics" class="chips">
                 <button v-for="key in draft.tags" :key="key" class="small" aria-pressed="true"
                   :data-testid="'topic-' + key" @click="toggle('tags', key)">{{ topics[key] }} <X/></button>
@@ -332,8 +335,8 @@ async function toggle(field: 'categories' | 'difficulties' | 'tags', key: string
                   @click="limit += 12">Show more</button>
                 <small v-if="!matches.length" role="status">No matching topics. Try another search.</small>
               </div>
-            </section>
-          </SetupSheet>
+            </SetupSheet>
+          </section>
           <SetupPresets :live="live" :draft="draft" @load="loadPreset"/>
         </fieldset>
       </div>

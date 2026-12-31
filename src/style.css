@@ -238,8 +238,9 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
 @media (max-width: 850px), (pointer: coarse) and (max-height: 500px) {
   .in-round:has(.scores) { grid-template-columns: 1fr }
   dialog[open] {
-    position: fixed; inset: auto 0 0; margin: 0 auto; width: 100%; max-width: 600px;
-    display: flex; flex-direction: column; max-height: min(92dvh, 100dvh - 28px);
+    --sheet-max-height: min(92dvh, var(--sheet-viewport, 100dvh) - 28px);
+    position: fixed; inset: auto 0 var(--sheet-bottom, 0px); margin: 0 auto; width: 100%; max-width: 600px;
+    display: flex; flex-direction: column; max-height: var(--sheet-max-height);
     padding: 12px clamp(15px, 5vw, 24px) max(20px, env(safe-area-inset-bottom));
     border: 0; border-top: var(--line); border-radius: 27px 27px 0 0;
     box-shadow: 0 -4px 22px #17103016;
@@ -252,6 +253,8 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
   dialog h2.sheet-heading { max-height: 32dvh; overflow-y: auto; display: block; min-height: 0; margin-block: 10px 0 }
   .sheet-heading button { width: 44px }
   .sheet-heading .close { order: 1; border: 0; box-shadow: none; background: transparent }
+  .sheet-filter { flex: none }
+  .sheet-filter:has(input) { padding-block: 10px }
   .sheet-content {
     min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; padding: 12px 10px 24px;
   }
@@ -263,6 +266,14 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
   }
   .sheet-actions button { flex: 1 }
   .sheet-actions .sheet-done { display: flex; flex-grow: 1.5 }
+  /* When the keyboard leaves little room, share a row for the title and Done. */
+  .short-viewport dialog[open]:has(.sheet-filter) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+    max-height: calc(var(--sheet-viewport) - 10px); padding-block: 5px 8px; column-gap: 12px;
+  }
+  .short-viewport dialog:has(.sheet-filter) .sheet-heading small { display: none }
+  .short-viewport dialog:has(.sheet-filter) > .wide { grid-area: 1 / 2; min-height: 44px; padding-block: .3rem }
+  .short-viewport .sheet-filter, .short-viewport .sheet-filter + .sheet-content { grid-column: 1 / -1; padding-block: 6px }
   .score-sheet .panel { padding: 0 10px 18px; border: 0; border-radius: 0; box-shadow: none; animation: none }
   .score-sheet h2 { position: sticky; top: 0; background: #fffefa; padding-block: 10px }
   .score-sheet ol { margin-top: 0 }
