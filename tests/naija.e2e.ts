@@ -107,17 +107,24 @@ async function soloQuiz(page: Page) {
   const scores: number[] = []
   for (let match = 0; match < 2; match++) {
     if (match) await page.getByTestId('restart').click()
+    let soloScore = 0
     for (let round = 1; round <= 5; round++) {
       const card = await question(page, seen)
       if (!match && round === 1) await capture(page, 'mobile-gameplay')
       await page.getByTestId('answer').nth(round === 5 ? card.wrong : card.correct).click()
-      await reveal(page, card, Math.min(4, round) * 100)
+      if (round !== 5) {
+        const result = await page.getByText(/Correct! \+\d+/).first().innerText()
+        const points = Number(result.match(/\+(\d+)/)?.[1])
+        assert(points >= 100 && points <= 200)
+        soloScore += points
+      }
+      await reveal(page, card, soloScore)
       await page.getByTestId('next').click()
     }
     assert.match(await page.getByTestId('finished').innerText(), /4 out of 5/)
     scores.push(Number(await page.getByTestId('score').innerText()))
   }
-  assert.deepEqual(scores, [400, 400])
+  assert(scores.every(score => score >= 400 && score <= 800))
   return { uniqueQuestions: seen.size, scores }
 }
 
@@ -172,6 +179,7 @@ async function multiplayer(host: Page, guest: Page) {
   const hostScores: number[] = []
   const guestScores: number[] = []
   for (let match = 0; match < 2; match++) {
+    let total = 0
     await host.getByTestId('start').click()
     if (match) await Promise.all([host, guest].map(page => page.getByTestId('rematch').waitFor()))
     for (let round = 1; round <= 5; round++) {
@@ -206,7 +214,7 @@ async function multiplayer(host: Page, guest: Page) {
       }
       const waiting = await a.next('question', round, s => s.players.some(p => p.id === g.me && p.answered))
       assert.equal(waiting.choice, null)
-      assert.equal(waiting.players.find(p => p.id === h.me)?.score, (round - 1) * 100)
+      assert.equal(waiting.players.find(p => p.id === h.me)?.score, total)
       await host.getByTestId('answer').nth(card.correct).click()
       const [hr, gr] = await Promise.all([a.next('reveal', round), b.next('reveal', round)])
       assert.deepEqual(hr.players, gr.players)
@@ -215,7 +223,9 @@ async function multiplayer(host: Page, guest: Page) {
         assert.equal(state.reference, card.reference)
         assert.ok(state.explanation)
       }
-      await Promise.all([reveal(host, card, round * 100), reveal(guest, card, 0)])
+      assert(hr.points && hr.points > 100 && hr.points <= 200)
+      total += hr.points
+      await Promise.all([reveal(host, card, total), reveal(guest, card, 0)])
     }
     for (const page of [host, guest]) assert.match(await page.getByTestId('finished').innerText(), /Ada wins/)
     await guestControls(guest)
@@ -225,7 +235,7 @@ async function multiplayer(host: Page, guest: Page) {
     hostScores.push(Number(await host.getByTestId('score').innerText()))
     guestScores.push(Number(await guest.getByTestId('score').innerText()))
   }
-  assert.deepEqual(hostScores, [500, 500])
+  assert(hostScores.every(score => score > 500 && score <= 1000))
   assert.deepEqual(guestScores, [0, 0])
   for (const state of [...a.states, ...b.states]) {
     if (state.phase === 'reveal') continue

@@ -2,12 +2,45 @@ import type { QuizSettings } from '../shared/settings.ts'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import type { Command, Handshake, ServerMessage, Session, State } from '../shared/protocol.ts'
 
+type PartyEdit = Extract<Command, { type: 'rules' | 'profile' | 'nearby' }>
 const key = 'quizbolt-room'
 export function useRoom() {
   const room = shallowRef<State>()
   const error = ref('')
   const online = ref(false)
   const busy = ref(false)
+  // Keep the in-flight edit first. Collapse queued edits by kind so a burst
+  // of taps sends at most one more update of each kind, even during a listing refresh.
+  const edits = shallowRef<PartyEdit[]>([])
+  const editingParty = computed(() => edits.value.length > 0)
+  const partyRoom = computed(() => {
+    const state = room.value
+    if (!state || !editingParty.value || state.phase !== 'lobby') return state
+    const draft = { ...state }
+    for (const edit of edits.value) {
+      if (edit.type === 'rules') draft.rules = edit.rules
+      else if (edit.type === 'profile') {
+        const { type, ...profile } = edit
+        draft.players = draft.players.map(p => p.id === state.me ? { ...p, ...profile } : p)
+      }
+    }
+    return draft
+  })
+  let acknowledged = false
+  function clearEdits() {
+    edits.value = []
+    acknowledged = false
+  }
+  function nextEdit(connection: WebSocket) {
+    acknowledged = false
+    edits.value = room.value?.phase === 'lobby' ? edits.value.slice(1) : []
+    if (edits.value.length && connection.readyState === WebSocket.OPEN) {
+      connection.send(JSON.stringify(edits.value[0]))
+    } else {
+      clearEdits()
+      busy.value = false
+    }
+  }
   const session = ref<Session | undefined>()
   try {
     session.value = JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined
@@ -40,6 +73,7 @@ export function useRoom() {
     const previous = socket
     socket = undefined
     onConfigured = undefined
+    clearEdits()
     previous?.close()
     online.value = busy.value = false
   }
@@ -82,6 +116,11 @@ export function useRoom() {
             saveSession(message.session)
           }
           retryDelay = 250
+        } else if (editingParty.value) {
+          // The server sends a successful ack followed by its snapshot.
+          // Keep the draft visible until that snapshot replaces it.
+          if (message.error) nextEdit(connection)
+          else acknowledged = true
         } else {
           busy.value = false
           const configured = onConfigured
@@ -94,6 +133,7 @@ export function useRoom() {
         offset = state.now - performance.now()
         clock.value = state.now
         room.value = state
+        if (acknowledged) nextEdit(connection)
         if (!online.value) {
           online.value = true
           busy.value = false
@@ -103,6 +143,7 @@ export function useRoom() {
     connection.addEventListener('close', ({ code }) => {
       if (socket !== connection) return
       socket = undefined
+      clearEdits()
       onConfigured = undefined
       online.value = busy.value = false
       if (code === 4002) {
@@ -136,7 +177,19 @@ export function useRoom() {
   }
 
   function send(command: Command) {
-    if (!online.value || busy.value || socket?.readyState !== WebSocket.OPEN) return false
+    if (!online.value || socket?.readyState !== WebSocket.OPEN) return false
+    if (command.type === 'rules' || command.type === 'profile' || command.type === 'nearby') {
+      if (room.value?.phase !== 'lobby' || (busy.value && !editingParty.value)) return false
+      if (editingParty.value) {
+        const pending = edits.value.slice()
+        const index = pending.findIndex((edit, i) => i > 0 && edit.type === command.type)
+        if (index < 0) pending.push(command)
+        else pending[index] = { ...pending[index], ...command }
+        edits.value = pending
+        return true
+      }
+      edits.value = [command]
+    } else if (busy.value) return false
     busy.value = true
     socket.send(JSON.stringify(command))
     return true
@@ -166,5 +219,5 @@ export function useRoom() {
     clearInterval(ticker)
     disconnect()
   })
-  return { room, error, offline, busy, remaining, enter, send, configure, start, answer, leave }
+  return { room, partyRoom, editingParty, error, offline, busy, remaining, enter, send, configure, start, answer, leave }
 }

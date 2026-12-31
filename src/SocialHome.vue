@@ -67,15 +67,17 @@ function accept() {
   const quiz = invite.value!
   dismiss()
   emit('play', new Solo(quiz.seconds, undefined, quiz.cards.map(c => sample([c], 1)[0]), undefined,
-    { kind: 'challenge', target: quiz.score }))
+    { kind: 'challenge', target: quiz.score, points: quiz.points }))
 }
 </script>
 
 <template>
   <section class="social">
     <div v-if="invite" class="invite">
-      <h2><Swords/> Beat {{ invite.score }}/{{ invite.cards.length }}</h2>
+      <h2><Swords/> Beat {{ invite.points !== undefined ? invite.points + ' points' : invite.score + '/' + invite.cards.length }}</h2>
+      <p v-if="invite.points !== undefined">Your friend got {{ invite.score }}/{{ invite.cards.length }} right.</p>
       <p>Same questions, shuffled choices · {{ invite.seconds ? invite.seconds+'s each' : 'No timer' }}</p>
+      <p v-if="invite.points !== undefined">100 points per correct answer plus up to 100 more for speed in the first {{ invite.seconds || 15 }} seconds.</p>
       <button class="wide mint" :disabled="disabled" data-testid="challenge-accept" @click="accept">Take the challenge</button>
       <button class="bare" @click="dismiss">Maybe later</button>
     </div>

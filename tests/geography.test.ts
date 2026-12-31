@@ -37,7 +37,7 @@ function verifyAnswer(card: Card, answer: string) {
   assert.equal(solo.state.correct, undefined)
   assert.equal(solo.state.reference, undefined)
   solo.answer(shuffled.options.indexOf(answer))
-  assert.equal(solo.state.players[0].score, 100)
+  assert.equal(solo.state.players[0].score, 200)
   assert.match(solo.state.reference ?? '', /^https:\/\//)
 }
 

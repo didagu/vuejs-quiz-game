@@ -2,6 +2,7 @@ import type { Result, Run } from './progress.ts'
 import { getCurrentScope, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { cardKey, historyLimit, identify, mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
+import { speedBonus } from '../shared/scoring.ts'
 import { deck } from '../shared/questions.ts'
 import { defaultSettings, geoPacks, isFiltered, type QuizSettings } from '../shared/settings.ts'
 import { quizDeckSource } from '../shared/telemetry.ts'
@@ -210,24 +211,30 @@ export class Solo {
   }
 
   answer(choice: number): void {
-    this.expire()
+    const now = this.clock()
+    this.expire(now)
     const card = this.cards[this.state.round - 1]
     if (this.state.phase !== 'question' || !Number.isInteger(choice) || choice < 0 || choice >= card.options.length) return
 
-    this.reveal(choice)
+    this.reveal(choice, now)
   }
 
-  expire(): void {
-    if (this.state.phase === 'question' && this.state.duration && this.clock() >= this.state.deadline) {
-      this.reveal(null)
+  expire(now = this.clock()): void {
+    if (this.state.phase === 'question' && this.state.duration && now >= this.state.deadline) {
+      this.reveal(null, now)
     }
   }
 
-  private reveal(choice: number | null): void {
+  private reveal(choice: number | null, now: number): void {
     const card = this.cards[this.state.round - 1]
     const player = this.state.players[0]
-    if (choice === card.correct) player.score += 100
-    this.review.push({ ...card, choice, answer: card.options[card.correct],
+    // Untimed questions keep accepting answers after the bonus window closes.
+    const duration = this.state.duration || 15_000
+    const remaining = this.state.now + duration - now
+    const points = choice === card.correct ? 100 + speedBonus(remaining, duration) : 0
+    this.state.points = points
+    player.score += points
+    this.review.push({ ...card, choice, points, answer: card.options[card.correct],
       status: choice === null ? 'missed' : choice === card.correct ? 'correct' : 'wrong' })
     player.answered = true
     this.state.choice = choice
@@ -241,6 +248,7 @@ export class Solo {
     if (this.state.phase !== 'reveal') return
 
     if (this.state.round === this.state.total) {
+      delete this.state.points
       this.state.review = this.review
       this.state.phase = 'finished'
       this.onFinish?.()
@@ -258,6 +266,7 @@ export class Solo {
     this.state.now = this.clock()
     this.state.deadline = this.state.duration ? this.state.now + this.state.duration : 0
     this.state.choice = null
+    delete this.state.points
     delete this.state.correct
     delete this.state.explanation
     delete this.state.reference

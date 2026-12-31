@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Settings2, X } from '@lucide/vue'
-import { avatars, defaultRules, type Command, type Rules, type State, type Team } from '../shared/protocol.ts'
+import { avatars, defaultRules, revealOptions, type Command, type Rules, type State, type Team } from '../shared/protocol.ts'
 
 const props = defineProps<{ room: State; disabled: boolean }>()
 const emit = defineEmits<{ command: [command: Command] }>()
@@ -12,7 +12,9 @@ const rules = computed(() => props.room.rules ?? defaultRules)
 const modes = {classic: 'Classic', teams: 'Teams', coop: 'Together'}
 const teams: Team[] = ['Blue','Gold']
 function change(values: Partial<Rules>) {
-  emit('command', { type: 'rules', rules: { ...rules.value, ...values } })
+  const next = { ...rules.value, ...values }
+  if (next.mode !== 'classic') next.suddenDeath = false
+  emit('command', { type: 'rules', rules: next })
 }
 </script>
 
@@ -39,7 +41,7 @@ function change(values: Partial<Rules>) {
         <div class="row">
           <button v-for="(label,mode) in modes" :key="mode" :aria-pressed="rules.mode===mode" @click="change({mode})">{{ label }}</button>
         </div>
-        <p v-if="rules.mode==='teams'">Blue vs Gold. Correct answers add 100 to your team total. Choose sides below.</p>
+        <p v-if="rules.mode==='teams'">Blue vs Gold. Correct answers add points to your team total. Choose sides below.</p>
         <template v-else-if="rules.mode==='coop'">
           <p>Work together to hit a shared accuracy target. Missed turns count too.</p>
           <div class="row">
@@ -47,15 +49,17 @@ function change(values: Partial<Rules>) {
           </div>
         </template>
         <template v-else>
-          <p>Each correct answer earns 100 points. Tied leaders share the win unless you enable a tie-break.</p>
+          <p>Tied leaders share the win unless you enable a tie-break.</p>
           <label><input type="checkbox" :checked="rules.suddenDeath" @change="change({suddenDeath:!rules.suddenDeath})"> Sudden death</label>
           <p v-if="rules.suddenDeath">Tied leaders play up to three extra questions when the deck has enough cards.</p>
         </template>
+        <p>Correct answers earn 100 points plus up to 100 more for time left.</p>
         <h3>Time to read each answer</h3>
         <div class="row">
-          <button v-for="revealSeconds in [4,8,15]" :key="revealSeconds" :aria-pressed="rules.revealSeconds===revealSeconds"
+          <button v-for="revealSeconds in revealOptions" :key="revealSeconds" :data-testid="`reveal-${revealSeconds}`" :aria-pressed="rules.revealSeconds===revealSeconds"
             @click="change({revealSeconds})">{{ revealSeconds }}s</button>
         </div>
+        <p v-if="rules.revealSeconds === 0">Skip answer reveals and review answers after the game.</p>
       </fieldset>
       <fieldset :disabled="disabled">
         <legend>Your seat</legend>
@@ -79,6 +83,10 @@ function change(values: Partial<Rules>) {
 .party-bar { justify-content:space-between; font-size:.9rem; margin-top:8px }
 .party-bar .bare { text-decoration:underline; min-height:40px }
 .party-bar svg { width:18px }
+@media (max-width:460px) {
+  .party-bar { font-size:.8rem; gap:4px }
+  .party-bar .bare { gap:5px }
+}
 dialog { width: min(94%, 490px); max-height:90dvh }
 fieldset { margin: 1rem 0; padding:0; border:none; min-width:0 }
 legend { font-weight:800; font-size:1.12rem }

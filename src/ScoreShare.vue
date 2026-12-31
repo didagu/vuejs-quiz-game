@@ -2,7 +2,7 @@
 import { publicOrigin } from './publicUrl.ts'
 import { computed, ref } from 'vue'
 import { Copy, Share2, Swords } from '@lucide/vue'
-import type { Progress, Result } from './progress.ts'
+import { totalPoints, type Progress, type Result } from './progress.ts'
 import { publicCard, type ShareCard } from '../shared/social.ts'
 
 const props = defineProps<{ review?: Result[]; seconds?: number; daily?: Progress['daily'] }>()
@@ -11,9 +11,10 @@ const busy = ref(false)
 const message = ref('')
 const native = typeof navigator.share === 'function'
 const score = computed(() => props.review?.filter(item => item.status === 'correct').length)
+const points = computed(() => totalPoints(props.review ?? []))
 const text = computed(() => props.daily
-  ? `QuizBolt · Daily Naija 🇳🇬 ${props.daily.day}\n${props.daily.grid}\n${props.daily.score}/10\n🔥 ${props.daily.streak}-day streak\n${publicOrigin}/?daily=1`
-  : `I got ${score.value}/${props.review?.length} on QuizBolt. Can you beat me?\n${link.value}`)
+  ? `QuizBolt · Daily Naija 🇳🇬 ${props.daily.day}\n${props.daily.grid}\n${props.daily.score}/10${props.daily.points !== undefined ? ' · ' + props.daily.points + ' points' : ''}\n🔥 ${props.daily.streak}-day streak\n${publicOrigin}/?daily=1`
+  : `I scored ${points.value} points on QuizBolt (${score.value}/${props.review?.length} right). Can you beat me?\n${link.value}`)
 
 async function create() {
   if (!props.review || busy.value) return
@@ -22,7 +23,7 @@ async function create() {
   try {
     const cards = props.review.map((item: ShareCard) => ({ ...publicCard(item), proof: item.proof }))
     const response = await fetch('/api/challenges', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ score: score.value, seconds: props.seconds, cards }), signal: AbortSignal.timeout(10000) })
+      body: JSON.stringify({ score: score.value, points: points.value, seconds: props.seconds, cards }), signal: AbortSignal.timeout(10000) })
     if (!response.ok) {
       message.value = response.status === 429 ? 'Too many requests. Try again in a minute.' : 'Couldn’t share this quiz. Try again later.'
       return
@@ -50,7 +51,7 @@ async function share(useNative: boolean) {
     <template v-if="daily || link">
       <div v-if="daily" class="grid" aria-label="First daily score">
         <b>{{ daily.grid }}</b>
-        <strong>{{ daily.score }}/10</strong>
+        <strong>{{ daily.score }}/10<span v-if="daily.points !== undefined"> · {{ daily.points }} points</span></strong>
         <small>First try · {{ daily.day }} · 🔥 {{ daily.streak }} day{{ daily.streak===1 ? '' : 's' }}</small>
       </div>
       <input v-else readonly aria-label="Challenge link" :value="link" @focus="($event.target as HTMLInputElement).select()">

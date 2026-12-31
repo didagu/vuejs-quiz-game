@@ -15,7 +15,10 @@ export { QuizRoom }
 import { certify, socialRoute, type ChallengeEnv } from './challenges.ts'
 export { QuizChallenge } from './challenges.ts'
 
-interface Env extends BankEnv, RequestLimits, ChallengeEnv {
+import { searchNearby, type NearbyEnv } from './nearby.ts'
+export { NearbyDirectory } from './nearby.ts'
+
+interface Env extends NearbyEnv, BankEnv, RequestLimits, ChallengeEnv {
   COMMUNITY: D1Database
   ROOMS: DurableObjectNamespace<QuizRoom>
 }
@@ -29,6 +32,10 @@ function newCode() {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url)
+    if (url.pathname === '/api/nearby') {
+      const limited = await checkLimit(request, env, 'nearby')
+      return limited ?? searchNearby(request, env)
+    }
     if (url.pathname === '/api/community') {
       const limited = await checkLimit(request, env, 'feedback')
       return limited ?? receiveFeedback(request, env.COMMUNITY)

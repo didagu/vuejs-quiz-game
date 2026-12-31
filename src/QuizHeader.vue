@@ -24,9 +24,9 @@ const help = ref<HTMLDialogElement>()
       <h2 id="instructions">How to play</h2>
     </div>
     <div class="sheet-content">
-      <p><b>With friends</b> · Share your room link, QR code or six-character code. Two players can start. Joining late? Play the current question if at least five seconds remain, or start on the next one.</p>
-      <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Correct answers earn 100 points. Ties share the win unless the host enables sudden death.</p>
-      <p><b>Party settings</b> · Play individually, form two teams or work toward a shared goal. A TV can host without scoring. Pause during an answer reveal to discuss it.</p>
+      <p><b>With friends</b> · Share a link, QR code or six-character code. Or enable Show nearby so friends can find the lobby under Join a room. Two players can start. Joining late? Play the current question if at least five seconds remain, or start on the next one.</p>
+      <p>The host can choose the length, timer and topics. Each round ends when everyone answers or time runs out. Every correct answer earns 100 points plus up to 100 for speed. In untimed games the bonus fades over 15 seconds, and you can still answer afterward. Ties share the win unless the host enables sudden death.</p>
+      <p><b>Party settings</b> · Play individually, form two teams or work toward a shared goal. A TV can host without scoring. Pause a reveal to discuss it, or choose 0s to skip straight to the next question. Review answers at the end.</p>
       <p><b>Fresh questions</b> · Check the count before playing. If you run out, switch off Fresh only to replay older questions.</p>
       <p><b>Solo</b> · Quick Play gives you ten questions with an optional 15-second timer. Customize a quiz to choose the length, timer and topics. Select an answer to see the correct one, then move on when ready. Challenge friends from results or play Daily Naija together from different places.</p>
     </div>

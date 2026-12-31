@@ -105,8 +105,11 @@ try {
     const correct = await answers.evaluateAll(nodes => nodes.findIndex(el => el.classList.contains('mint')))
     assert(correct >= 0)
     if (correct < active.length) {
-      if (correct % 2) gold += 100
-      else blue += 100
+      const result = await active[correct].getByText(/Correct! \+\d+/).first().innerText()
+      const points = Number(result.match(/\+(\d+)/)?.[1])
+      assert(points > 100 && points <= 200)
+      if (correct % 2) gold += points
+      else blue += points
     }
     await tv.getByText(`🔵 ${blue} · 🟡 ${gold}`).waitFor()
     if (round === 1) {

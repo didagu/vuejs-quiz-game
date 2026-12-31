@@ -15,9 +15,14 @@ npm run dev
 
 Open [QuizBolt](http://127.0.0.1:5173) in two tabs. Create a room, join with its six-character code and a different name, then start. Refresh a tab after answering to try seat recovery. Rebuild after editing the Vue client. For an alternate port, run `npm run build` and then `npx wrangler dev --local --port 5198`.
 
-- **Live** defaults to five rounds of 15 seconds each. A correct answer earns 100 points regardless of speed. After everyone online answers or time runs out, a purple bar counts down four seconds to the next question or results. Ties share the win.
+- **Live** defaults to five rounds of 15 seconds each. Every correct answer earns 100 points plus up to 100 more, rounded to the nearest point based on the fraction of time left when the server receives the answer. Half the time remaining earns 150 points. A wrong or missed answer earns zero. The default reading time is four seconds. Ties share the win.
+- **Solo scoring** follows the same rule. Untimed play uses a 15-second bonus window and still awards 100 points for correct answers after that. New challenges compare total points. Existing links without points use the number correct.
 - **Quick Play** draws ten solo questions per game. Enable the optional 15-second timer in Settings. After an answer or timeout, review the answer and continue with Next. Solo opens no room socket.
-- **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server schedules room cleanup five minutes after the last disconnect. Leaving explicitly removes the seat.
+- **Recovery** uses per-tab session storage. The host role transfers to another connected player on disconnect. If everyone else drops out, the remaining player can keep going. The server holds an empty paused game for 24 hours after the last disconnect. Return in the same tab to reclaim your seat. Other empty rooms expire after five minutes. A connected paused room stays open. Leaving explicitly removes the seat.
+
+To play nearby, check **Show this lobby nearby** when creating the room or **Show nearby** in the lobby. Friends select **Join a room → Find nearby rooms**, tap the host’s name, enter their own display name and join. The list refreshes every 15 seconds while open. Players can always use an invite or code instead.
+
+Both actions require location permission. The browser rounds latitude and longitude to thousandths of a degree before sending them. Search matches cell centres within 200 metres. Location estimates can include neighbouring buildings. People who see the listing can join with its code. Use this option only for open games. The directory returns just the host’s display name and code. Listings expire after 90 seconds without a refresh. Turning visibility off, leaving, changing hosts, filling the room or starting play removes the listing.
 
 In the lobby, select **Invite friends** to show a locally generated QR code, copy a link or open WhatsApp. Guests choose a nickname before joining. You can also select **Copy** to share your code. If copying fails, select the code manually. The player list scrolls separately so the host can reach Start. During a round, **More** expands long explanations. On phones, **Scores** shows the remaining time and a shortcut back to play. Browser Back and Leave ask before discarding an active quiz. The room clock continues.
 
@@ -29,7 +34,7 @@ Find **About**, **Credits** and **Contact** below the mode picker and on results
 
 Join by link, code or QR even after a match starts. With five seconds or more remaining, new players can answer right away. Otherwise they watch until the next regular question. Their score starts at zero. A finished game freezes the standings, awards and personal recap. New arrivals wait for a rematch. **Return to lobby** preserves the room code and settings.
 
-Use **Party settings** to select Classic, Teams or Together. With Teams, players choose Blue or Gold. Together scores the group's accuracy against a target. Classic can break a tie with up to three reserve questions when available. A TV display counts toward room capacity but cannot answer. It can host a game with two other players. Choose a four, eight or fifteen second reveal. Hosts can pause the reveal, continue and remove seats. Guests can signal readiness, and everyone can react during reveals. Device sound effects are optional.
+Use **Party settings** to select Classic, Teams or Together. With Teams, players choose Blue or Gold. Together scores the group's accuracy against a target. Classic can break a tie with up to three reserve questions when available. A TV display counts toward room capacity but cannot answer. It can host a game with two other players. Choose 0, 4, 8 or 15 seconds to read each answer. At 0s the game scores the round and advances immediately when everyone answers or the timer expires. The full review remains available after the game. Hosts can pause the reveal, continue and remove seats. Guests can signal readiness, and everyone can react during reveals. Device sound effects are optional.
 
 **Daily Naija** deals ten shared questions and resets at Lagos midnight. The first finish counts toward your device streak. **Challenge a friend** makes a seven-day link to a finished solo game. It shares the questions and a self-reported target score, without a player name or answer history. Links always point to the public Worker. Locally created rooms and challenges stay local. **My stats** stores progress, category accuracy and recaps in this browser. Practice replays missed questions without a timer. Leaving a live result to practise frees your seat.
 
@@ -86,7 +91,7 @@ The searchable topic list uses English names and slugs from [The Trivia API tag 
 
 Two instances of the same SQLite Durable Object class cache batches of up to 50 validated cards. Default quizzes have a separate queue. The filtered cache retains the last 16 refreshed combinations, ignoring selection order, game length and timer. Each batch refreshes on demand at most once a minute. Filtered games share a limit of six refresh attempts per rolling minute. A last good batch can cover provider failures for up to 24 hours, subject to eviction. No player data goes to the provider. No API keys or background jobs are required.
 
-A normalized prompt always maps to the same mode. This splits the catalog roughly in half and keeps live keys out of `GET /api/solo`. The room stores the shuffled match before play and reveals each answer after the round closes. A host settings submission prepares a deck once. Starting a prepared match, answering and reconnecting require no additional provider requests. A solo start uses one dynamic Worker request. Each refresh writes a batch and filtered refreshes also update a cache index and may evict one entry. These operations count toward the existing free quotas.
+A normalized prompt always maps to the same mode. This splits the catalog roughly in half and keeps live keys out of `GET /api/solo`. The room stores the shuffled match before play and shows answers during enabled reveals and in the final review. A host settings submission prepares a deck once. Starting a prepared match, answering and reconnecting require no additional provider requests. A solo start uses one dynamic Worker request. Each refresh writes a batch and filtered refreshes also update a cache index and may evict one entry. These operations count toward the existing free quotas.
 
 Each room and solo device remembers up to 4,096 recently selected question IDs. Solo history persists across reloads when browser storage is available. Room history lasts through rematches and lobby resets. In unfiltered games, unseen local cards fill gaps before any repeats. There are 24 original solo and 12 original live cards. Creating a new room starts fresh history. Enable **Fresh only** to shorten a game instead of repeating questions. When the pool is exhausted, disable **Fresh only** or change filters. During a provider outage, unfiltered games can still use the original decks. Longer live games may offer a shorter match.
 
@@ -106,6 +111,8 @@ npm run test:moderation
 DEMO_CHROME_CHANNEL=chrome npm run demo
 DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
+DEMO_CHROME_CHANNEL=chrome npm run test:nearby
+DEMO_CHROME_CHANNEL=chrome npm run test:party-flash
 DEMO_CHROME_CHANNEL=chrome npm run test:layout
 DEMO_CHROME_CHANNEL=chrome npm run test:setup
 DEMO_CHROME_CHANNEL=chrome npm run test:ux
@@ -146,6 +153,7 @@ QuizBolt uses [Cloudflare rate limiting](https://developers.cloudflare.com/worke
 | Create a room | 12 |
 | Join or reconnect | 240 |
 | Fetch a solo deck | 60 |
+| Search nearby rooms | 60 |
 | Send a telemetry event | 240 |
 
 The Worker uses the address only as part of the rate limit key. It does not add it to room data or quiz telemetry. Requests over the limit receive HTTP 429 with a 60-second retry delay. Each connected socket also has a separate allowance of 30 messages per ten-second window. Exceeding it closes that socket.

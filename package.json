@@ -27,6 +27,8 @@
     "test:ux": "tsx tests/ux.e2e.ts",
     "test:invites": "tsx tests/invites.e2e.ts",
     "test:browser": "tsx tests/browser-smoke.ts",
+    "test:nearby": "tsx tests/nearby.e2e.ts",
+    "test:party-flash": "tsx tests/party-flash.e2e.ts",
     "test:party": "tsx tests/party.e2e.ts",
     "test:deck-flow": "tsx tests/deck-flow.e2e.ts",
     "community": "tsx scripts/community.ts",

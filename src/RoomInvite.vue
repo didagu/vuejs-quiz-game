@@ -29,6 +29,7 @@ async function copyCode() {
       <button class="small" @click="copyCode"><Check v-if="copied"/><Copy v-else/> Copy</button>
     </div>
     <ShareRoom :code="code"/>
+    <slot/>
     <small v-if="copied!==undefined" role="status">{{ copied ? 'Code copied' : 'Select the code above to copy it manually.' }}</small>
   </div>
 </template>

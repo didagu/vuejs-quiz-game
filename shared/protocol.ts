@@ -1,3 +1,4 @@
+import type { Cell } from './nearby.ts'
 import type { QuizSettings } from './settings.ts'
 
 export interface Question {
@@ -12,6 +13,7 @@ export interface Question {
 export interface Card extends Question { correct: number; explanation: string; reference?: string }
 export const avatars = ['⚡', '🦁', '🐯', '🐼', '🐸', '🚀', '🦊', '🐙', '🦄', '🐝', '🦅', '🐢']
 export const reactions = ['👏', '🔥', '😂', '🤯', '❤️', '🎉']
+export const revealOptions = [0, 4, 8, 15]
 export interface Rules {
   mode: 'classic' | 'teams' | 'coop'
   goal: number // percentage of correct answers
@@ -35,11 +37,14 @@ export interface Player {
   reaction?: string
 }
 export interface Review extends Card {
+  points?: number
   answer: string
   choice: number | null
   status: 'correct' | 'wrong' | 'missed' | 'waiting'
 }
 export interface State {
+  nearby?: boolean
+  points?: number
   recent?: string[]
   settings?: QuizSettings
   available?: number
@@ -76,6 +81,7 @@ export type Handshake =
   | { type: 'create' | 'join'; name: string; avatar?: string; spectator?: boolean }
   | { type: 'resume'; token: string }
 export type Command = Handshake
+  | { type: 'nearby'; cell: Cell | null }
   | { type: 'configure'; settings: QuizSettings }
   | { type: 'start' | 'leave' | 'pause' | 'continue' | 'reopen' }
   | { type: 'rules'; rules: Rules }

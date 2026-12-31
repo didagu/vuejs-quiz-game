@@ -40,6 +40,11 @@ jobs:
         env:
           DEMO_CHROME_CHANNEL: chrome
 
+      - name: Verify nearby discovery, speed scoring, instant rounds and rapid settings changes
+        run: npm run test:nearby && npm run test:party-flash
+        env:
+          DEMO_CHROME_CHANNEL: chrome
+
   deploy:
     needs: verify
     if: github.repository == 'didagu/quizbolt' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'

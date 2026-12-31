@@ -1,4 +1,4 @@
-import { avatars, defaultRules, type Card, type Player, type Review, type Rules, type State, type Team } from '../shared/protocol.ts'
+import { avatars, defaultRules, revealOptions, type Card, type Player, type Review, type Rules, type State, type Team } from '../shared/protocol.ts'
 import type { QuizSettings } from '../shared/settings.ts'
 import { cardKey, historyLimit } from '../shared/sample.ts'
 
@@ -6,11 +6,13 @@ export interface Member extends Player {
   token: string
   socketId?: string
   choice: number | null
+  bonus?: number[]
   history?: Array<number | null | 'waiting'>
   offlineAt?: number
   reactedAt?: number
 }
 export interface Room {
+  listing?: { socketId: string; until: number }
   code: string
   host: string
   players: Member[]
@@ -41,7 +43,7 @@ export function parseRules(value: unknown): Rules | undefined {
   if (!value || typeof value !== 'object') return
   const { mode, goal, revealSeconds, suddenDeath } = value as Rules
   if (mode !== 'classic' && mode !== 'teams' && mode !== 'coop') return
-  if (!Number.isInteger(goal) || goal < 1 || goal > 100 || ![4, 8, 15].includes(revealSeconds) ||
+  if (!Number.isInteger(goal) || goal < 1 || goal > 100 || !revealOptions.includes(revealSeconds) ||
       typeof suddenDeath !== 'boolean') return
   return { mode, goal, revealSeconds, suddenDeath: mode === 'classic' && suddenDeath }
 }
@@ -96,8 +98,13 @@ export function resetScores(room: Room) {
     player.choice = null
     player.answered = player.waiting = player.ready = false
     player.history = []
+    player.bonus = []
     delete player.reaction
   }
+}
+
+export function roundPoints(room: Room, member: Member, index: number) {
+  return member.history?.[index] === room.cards[index].correct ? 100 + (member.bonus?.[index] ?? 0) : 0
 }
 
 export function scoreRound(room: Room) {
@@ -116,10 +123,11 @@ export function scoreRound(room: Room) {
       p.streak = 0
       continue
     }
-    p.score += 100
+    const points = roundPoints(room, p, room.round - 1)
+    p.score += points
     p.streak = (p.streak ?? 0) + 1
     const team = room.teams?.find(t => t.name === p.team)
-    if (team) team.score += 100
+    if (team) team.score += points
     if (room.coop) room.coop.correct++
   }
 }
@@ -129,7 +137,7 @@ export function personalReview(room: Room, member: Member): Review[] {
     const selection = member.history?.[index]
     const choice = typeof selection === 'number' ? selection : null
     return {
-      ...card, answer: card.options[card.correct], choice,
+      ...card, points: roundPoints(room, member, index), answer: card.options[card.correct], choice,
       status: selection === undefined || selection === 'waiting' ? 'waiting'
         : choice === null ? 'missed' : choice === card.correct ? 'correct' : 'wrong',
     }
@@ -159,7 +167,7 @@ export function performanceAwards(room: Room): NonNullable<State['awards']> {
   const split = Math.floor(rounds / 2)
   const stats = room.players.filter(p => !p.spectator).map(p => {
     const totals: number[] = []
-    let run = 0, longest = 0, correct = 0, full = true
+    let score = 0, first = 0, run = 0, longest = 0, correct = 0, full = true
     room.cards.forEach((card, i) => {
       const answer = p.history?.[i]
       if (answer === 'waiting' || answer === undefined) full = false
@@ -167,15 +175,16 @@ export function performanceAwards(room: Room): NonNullable<State['awards']> {
         correct++
         longest = Math.max(longest, ++run)
       } else run = 0
-      totals.push(correct)
+      if (i + 1 === split) first = correct
+      score += roundPoints(room, p, i)
+      totals.push(score)
     })
-    const first = totals[split - 1]
     const consistency = full && split ? Math.min(first / split, (correct - first) / (rounds - split)) : 0
-    return { name: p.name, totals, correct, longest, consistency, full, comeback: 0 }
+    return { name: p.name, totals, score, longest, consistency, full, comeback: 0 }
   })
-  const high = Math.max(...stats.map(p => p.correct))
+  const high = Math.max(...stats.map(p => p.score))
   for (const player of stats) {
-    if (!player.full || player.correct !== high) continue
+    if (!player.full || player.score !== high) continue
     for (const other of stats) {
       player.totals.forEach((total, i) => {
         player.comeback = Math.max(player.comeback, other.totals[i] - total)
@@ -190,6 +199,6 @@ export function performanceAwards(room: Room): NonNullable<State['awards']> {
   }
   award('Longest streak', 'longest', n => `${n} in a row`)
   award('Most consistent', 'consistency', n => `At least ${Math.floor(n * 100)}% in each half`)
-  award('Comeback', 'comeback', n => `Caught up from ${n * 100} points behind`)
+  award('Comeback', 'comeback', n => `Caught up from ${n} points behind`)
   return awards
 }

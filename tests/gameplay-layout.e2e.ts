@@ -166,7 +166,7 @@ async function play(page: Page, cards: Card[], label: string) {
     await answer.nth(selected).click()
     await next.waitFor()
     const result = await feedback.innerText()
-    assert.ok(result.includes(outcome === 'correct' ? 'Correct! +100' : 'Not quite!'))
+    assert.match(result, outcome === 'correct' ? /Correct! \+(1\d\d|200)\b/ : /Not quite!/)
     assert.equal(await page.locator('[data-testid="answer"]:disabled').count(), 4)
     const reveal = await measure(page)
     await page.screenshot({ path: `${output}/${label}-${outcome}.png`, fullPage: true })

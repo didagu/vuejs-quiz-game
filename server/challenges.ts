@@ -69,9 +69,10 @@ async function validate(env: ChallengeEnv, request: Request): Promise<Challenge 
     data.set(value, used)
     used += value.length
   }
-  const { cards, score, seconds } = JSON.parse(new TextDecoder().decode(data.subarray(0, used))) as Challenge
+  const { cards, score, points, seconds } = JSON.parse(new TextDecoder().decode(data.subarray(0, used))) as Challenge
   if (!Array.isArray(cards) || !cards.length || cards.length > 20 ||
     !Number.isInteger(score) || score < 0 || score > cards.length || ![0, 10, 15, 30, 60].includes(seconds)) return
+  if (points !== undefined && (!Number.isInteger(points) || points < score * 100 || points > score * 200)) return
   const local = new Set(deck(24).map(card => JSON.stringify(publicCard(card))))
   const seen = new Set<string>()
   const verified: ShareCard[] = []
@@ -90,7 +91,7 @@ async function validate(env: ChallengeEnv, request: Request): Promise<Challenge 
     }
     verified.push(card)
   }
-  return { cards: verified, seconds, score, expires: Date.now() + 7 * 86400000 }
+  return { cards: verified, seconds, score, points, expires: Date.now() + 7 * 86400000 }
 }
 
 export async function socialRoute(request: Request, env: ChallengeEnv, url: URL) {
