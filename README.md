@@ -50,7 +50,7 @@ Pick any combination of difficulties, categories and up to three topics. Each qu
 
 On mobile, tap **Game settings** to change the length, timer and difficulty. **Done** returns you to the setup screen with your choices. Global has separate **Categories** and **Topics** menus. Naija offers **Quick packs** or **Categories**. In Geography, tap a pack directly on the grid. Select **Play quiz** for solo or **Apply settings** for the room.
 
-Save a named preset to reuse a setup on this device. The setup screen shows fresh and total counts. For Global, choose **Check available questions** to check the current batch on demand. The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
+Save a named preset to reuse a setup on this device. The setup screen shows fresh and total counts. Returning to a pack reuses its counts on this page until your question history changes. Solo and live games keep separate counts. For Global, choose **Check available questions** to check the current batch on demand. The app checks the actual deck before play. A shorter offer counts matching cards ready for that mode in the current batch, not the entire provider catalog. Accept it or change your settings. Filtered quizzes never substitute unrelated local questions. If nothing is available, broaden the filters, retry later or play without filters. In a room, everyone sees the host's applied settings and any shortage. Only the host can change them or start. Reconnecting preserves the prepared deck.
 
 ## Geography
 
@@ -113,6 +113,7 @@ DEMO_CHROME_CHANNEL=chrome npm run test:naija
 DEMO_CHROME_CHANNEL=chrome npm run test:geography
 DEMO_CHROME_CHANNEL=chrome npm run test:nearby
 DEMO_CHROME_CHANNEL=chrome npm run test:party-flash
+npm run test:mobile-topics
 DEMO_CHROME_CHANNEL=chrome npm run test:layout
 DEMO_CHROME_CHANNEL=chrome npm run test:setup
 DEMO_CHROME_CHANNEL=chrome npm run test:ux
