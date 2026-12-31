@@ -11,7 +11,8 @@ import { takeMessage, type MessageWindow } from './limits.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
 import { avatars, reactions, defaultRules, type Card, type Reply, type State } from '../shared/protocol.ts'
 import {
-  roundPoints, allAnswered, balanceTeam, canStart, eligible, extendTie, onlinePlayers, parseRules, personalReview, performanceAwards,
+  assignHostIfDue, balanceTeam, canStart, earlyRevealAt, eligible, extendTie, handoffAt, onlinePlayers, parseRules,
+  personalReview, performanceAwards, recentlyPlaying, roundPoints,
   publicPlayers, resetScores, scoreRound, validProfile, type Room, type Member,
 } from './room-play.ts'
 
@@ -73,7 +74,11 @@ export class QuizRoom extends DurableObject<Timing> {
     room.phase = 'question'
     room.deadline = Date.now() + this.questionMs(room)
     for (const player of room.players) {
-      player.waiting = !player.online || (!!room.finalists && !room.finalists.includes(player.id))
+      // Reserve time after a refresh during a reveal or countdown, but only
+      // count an attempt once the player has connected to this question.
+      const excluded = !!room.finalists && !room.finalists.includes(player.id)
+      player.rejoining = !excluded && !player.online && recentlyPlaying(player)
+      player.waiting = excluded || !player.online
       delete player.reaction
       player.choice = null
       player.answered = false
@@ -104,7 +109,8 @@ export class QuizRoom extends DurableObject<Timing> {
   }
 
   private advance(room: Room) {
-    if (!room.deadline || Date.now() < room.deadline) return false
+    const transferred = assignHostIfDue(room)
+    if (!room.deadline || Date.now() < Math.min(room.deadline, earlyRevealAt(room))) return transferred
     if (room.phase === 'question') this.reveal(room)
     else this.begin(room)
     return true
@@ -130,7 +136,8 @@ export class QuizRoom extends DurableObject<Timing> {
       logQuizEvent({ event: 'quiz_finished', attemptId: finishedAttempt, mode: 'live', rounds: room.cards.length })
     }
     if (!room?.players.length) return storage.deleteAlarm()
-    const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity, room.listing?.until ?? Infinity)
+    const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity, room.listing?.until ?? Infinity,
+      handoffAt(room), earlyRevealAt(room))
     return Number.isFinite(next) ? storage.setAlarm(next) : storage.deleteAlarm()
   }
 
@@ -149,15 +156,13 @@ export class QuizRoom extends DurableObject<Timing> {
     member.online = false
     delete member.socketId
     if (leave) room.players = room.players.filter(p => p !== member)
-    const next = room.players.find(p => p.online)
-    if (!next) {
+    if (!room.players.some(p => p.online)) {
       // Preserve paused seats and review when every phone sleeps.
       const grace = room.paused ? Number(this.env.PAUSED_ROOM_MS) || pausedRoomMs
         : Number(this.env.EMPTY_ROOM_MS) || 300_000
       room.expiresAt = Date.now() + grace
     }
-    else if (member.id === room.host) room.host = next.id
-    if (room.phase === 'question' && allAnswered(room)) this.reveal(room)
+    this.advance(room)
   }
 
   webSocketClose(ws: WebSocket) {
@@ -214,12 +219,17 @@ export class QuizRoom extends DurableObject<Timing> {
       }
       room.expiresAt = 0
       delete member.offlineAt
-      if (room.phase === 'question' && !room.finalists && room.deadline - Date.now() >= 5_000) {
+      if (room.phase === 'countdown') member.waiting = false
+      // The late-join cutoff only applies to newcomers. A player who sat
+      // out the start of this round may still reclaim their place.
+      if (room.phase === 'question' && !member.spectator && (!room.finalists || room.finalists.includes(member.id)) &&
+          (member.rejoining || room.deadline - Date.now() >= 5_000 || member.history?.some(c => c !== 'waiting'))) {
         member.waiting = false
       }
+      delete member.rejoining
       member.online = true
       member.socketId = socket.id
-      if (!room.players.some(p => p.id === room.host && p.online)) room.host = member.id
+      assignHostIfDue(room)
       return { session: { code: room.code, token: member.token } }
     }
     if (!member) return { error: 'Join the room first.' }
@@ -308,7 +318,7 @@ export class QuizRoom extends DurableObject<Timing> {
         member.bonus ??= []
         member.bonus[room.round - 1] = speedBonus(room.deadline - Date.now(), this.questionMs(room))
         member.answered = true
-        if (allAnswered(room)) this.reveal(room)
+        this.advance(room)
         return {}
       }
       default: return { error: 'Invalid message.' }
@@ -476,6 +486,8 @@ export class QuizRoom extends DurableObject<Timing> {
     delete room.prepared
     room.round = 0
     resetScores(room)
+    // Seats already offline at game start are not playing in this game yet.
+    for (const player of room.players) player.waiting = !player.online
     if (room.phase === 'finished') {
       room.phase = 'countdown'
       room.roundId = ''

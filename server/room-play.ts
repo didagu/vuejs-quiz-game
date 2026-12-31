@@ -9,6 +9,7 @@ export interface Member extends Player {
   bonus?: number[]
   history?: Array<number | null | 'waiting'>
   offlineAt?: number
+  rejoining?: boolean
   reactedAt?: number
 }
 export interface Room {
@@ -73,9 +74,33 @@ export function eligible(p: Player) {
   return !p.spectator && !p.waiting
 }
 
-export function allAnswered(room: Room) {
+const hostGraceMs = 10_000
+const answerGraceMs = 5_000
+
+// Derive both alarms from the persisted seats. Resuming a seat cancels
+// its grace period without leaving a stale timer for a later disconnect.
+export function handoffAt(room: Room) {
+  const host = room.players.find(p => p.id === room.host)
+  if (host?.online || !room.players.some(p => p.online)) return Infinity
+  return host?.offlineAt === undefined ? 0 : host.offlineAt + hostGraceMs
+}
+
+export function assignHostIfDue(room: Room) {
+  if (handoffAt(room) > Date.now()) return false
+  room.host = room.players.find(p => p.online)!.id
+  return true
+}
+
+export function recentlyPlaying(p: Member) {
+  return eligible(p) && p.offlineAt !== undefined && Date.now() < p.offlineAt + answerGraceMs
+}
+
+export function earlyRevealAt(room: Room) {
+  if (room.phase !== 'question') return Infinity
   const playing = onlinePlayers(room).filter(eligible)
-  return playing.length > 0 && playing.every(p => p.answered)
+  if (!playing.length || playing.some(p => !p.answered)) return Infinity
+  const missing = room.players.filter(p => !p.online && (eligible(p) || p.rejoining) && !p.answered && p.offlineAt !== undefined)
+  return Math.max(0, ...missing.map(p => p.offlineAt! + answerGraceMs))
 }
 
 // Only these fields are shared with peers. Never spread a stored seat into a snapshot.
@@ -99,6 +124,7 @@ export function resetScores(room: Room) {
     player.answered = player.waiting = player.ready = false
     player.history = []
     player.bonus = []
+    delete player.rejoining
     delete player.reaction
   }
 }
