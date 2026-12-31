@@ -203,6 +203,13 @@ export class QuizRoom extends DurableObject<Timing> {
     const host = room.host === member.id
     const hostOnly = { error: 'Only the host can do that.' }
     switch (data.type) {
+      case 'transfer': {
+        if (!host) return hostOnly
+        const target = room.players.find(p => p.id === data.id)
+        if (!target?.online || target === member) return { error: 'Choose another online player.' }
+        room.host = target.id
+        return {}
+      }
       case 'remove': {
         if (!host) return hostOnly
         const target = room.players.find(p => p.id === data.id)

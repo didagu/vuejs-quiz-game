@@ -766,6 +766,32 @@ test('sudden death deals at most three distinct extra questions to tied leaders'
   assert.equal(result.standings?.[0].score, result.standings?.[1].score)
 })
 
+test('the host can pass control without leaving, including during a paused reveal', async t => {
+  const connect = await fixture(t)
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  await guest.send({ type: 'join', name: 'Guest' })
+  const state = await guest.stateWhen(s => s.players.length === 2)
+  const transfer = { type: 'transfer', id: state.me } as const
+  assert.match((await guest.send(transfer)).error ?? '', /Only the host/)
+  assert.match((await host.send({ ...transfer, id: state.host })).error ?? '', /another online/)
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  const { roundId } = await host.stateWhen(s => s.phase === 'question')
+  for (const peer of [host, guest]) await peer.send({ type: 'answer', roundId, choice: 0 })
+  assert.deepEqual(await host.send({ type: 'pause' }), {})
+  assert.deepEqual(await host.send(transfer), {})
+  const paused = await guest.stateWhen(s => s.host === s.me && s.paused === true)
+  assert.equal(paused.players.filter(p => p.online).length, 2)
+  assert.match((await host.send({ type: 'continue' })).error ?? '', /Only the host/)
+  assert.deepEqual(await guest.send({ type: 'continue' }), {})
+  await host.stateWhen(s => s.phase === 'question' && s.roundId !== roundId)
+  host.socket.close()
+  await guest.stateWhen(s => s.players.some(p => !p.online))
+  assert.match((await guest.send({ ...transfer, id: state.host })).error ?? '', /another online/)
+})
+
 test('a paused reveal transfers to a new host and an empty paused room still expires', async t => {
   const connect = await fixture(t, { EMPTY_ROOM_MS: '100' })
   const host = await connect('new')
