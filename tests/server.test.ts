@@ -122,12 +122,18 @@ test('WebSocket peers share deadlines and receive server scores after reveal', a
     assert.match((await host.send({ type: 'answer', roundId: first.roundId, choice: 1 })).error ?? '', /locked/)
     const locked = await guest.stateWhen(state => state.players.some(player => player.id === hostId && player.answered))
     assert.equal(locked.choice, null)
+    assert.equal(locked.points, undefined)
     assert.deepEqual(await guest.send({ type: 'answer', roundId: first.roundId, choice: 1 }), {})
     const reveal = await host.stateWhen(state => state.phase === 'reveal' && state.round === round)
     assert(reveal.deadline < first.deadline)
     assert(reveal.explanation)
-    hostScore += reveal.correct === 0 ? 100 : 0
-    guestScore += reveal.correct === 1 ? 100 : 0
+    const guestReveal = await guest.stateWhen(state => state.phase === 'reveal' && state.round === round)
+    for (const [choice, points] of [reveal.points, guestReveal.points].entries()) {
+      if (reveal.correct === choice) assert(points && points >= 100 && points <= 200)
+      else assert.equal(points, 0)
+    }
+    hostScore += reveal.points!
+    guestScore += guestReveal.points!
     assert.equal(reveal.players.find(player => player.id === hostId)?.score, hostScore)
     assert.equal(reveal.players.find(player => player.id === guestId)?.score, guestScore)
     assert.match((await host.send({ type: 'answer', roundId: first.roundId, choice: 0 })).error ?? '', /closed/)
@@ -418,7 +424,10 @@ test('live API rounds share one deck, restore locked answers and score on the se
     assert.deepEqual(await host.send({ type: 'answer', roundId, choice: (choice + 1) % 4 }), {})
     const reveal = await host.stateWhen(state => state.phase === 'reveal' && state.roundId === roundId)
     assert.equal(reveal.correct, choice)
-    assert.deepEqual(reveal.players.map(player => [player.name, player.score]), [['Guest', round * 100], ['Host', 0]])
+    assert.equal(reveal.points, 0)
+    assert.equal(reveal.players[0].name, 'Guest')
+    assert(reveal.players[0].score > round * 100 && reveal.players[0].score <= round * 200)
+    assert.equal(reveal.players[1].score, 0)
   }
   await host.stateWhen(state => state.phase === 'finished')
   assert.equal(requests, 1)
@@ -640,7 +649,10 @@ test('Naija works with the external provider disabled, keeps live answers privat
     assert.equal(reveal.correct, choice)
     assert.equal(reveal.reference, row.source)
     assert.equal(reveal.explanation, row.explanation)
-    assert.deepEqual(reveal.players.map(p => p.score), [round * 100, 0])
+    const own = await host.stateWhen(s => s.roundId === a.roundId && s.phase === 'reveal')
+    assert(own.points && own.points > 100 && own.points <= 200)
+    assert.equal(reveal.players[1].score, 0)
+    assert.equal(reveal.points, 0)
   }
 })
 
@@ -741,13 +753,14 @@ test('a mid-question arrival with enough time scores toward a shared goal', asyn
 })
 
 test('sudden death deals at most three distinct extra questions to tied leaders', async t => {
-  const connect = await fixture(t, { REVEAL_MS: '100' })
+  // A long clock makes both immediate answers round to the same bonus.
+  const connect = await fixture(t, { QUESTION_MS: '600000' })
   const host = await connect('new')
   const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
   const guest = await connect(session.code)
   await guest.send({ type: 'join', name: 'Guest' })
-  const rules = { mode: 'classic', goal: 70, suddenDeath: true, revealSeconds: 4 } as const
+  const rules = { mode: 'classic', goal: 70, suddenDeath: true, revealSeconds: 0 } as const
   assert.deepEqual(await host.send({ type: 'rules', rules }), {})
   assert.deepEqual(await host.send({ type: 'start' }), {})
   const prompts = new Set()
@@ -792,8 +805,8 @@ test('the host can pass control without leaving, including during a paused revea
   assert.match((await guest.send({ ...transfer, id: state.host })).error ?? '', /another online/)
 })
 
-test('a paused reveal transfers to a new host and an empty paused room still expires', async t => {
-  const connect = await fixture(t, { EMPTY_ROOM_MS: '100' })
+test('a paused room survives the normal empty-room timeout, resumes and eventually expires', async t => {
+  const connect = await fixture(t, { EMPTY_ROOM_MS: '100', PAUSED_ROOM_MS: '1500' })
   const host = await connect('new')
   const { session } = await host.send({ type: 'create', name: 'Host' })
   assert(session)
@@ -807,10 +820,28 @@ test('a paused reveal transfers to a new host and an empty paused room still exp
   host.socket.close()
   await guest.stateWhen(s => s.host === s.me && s.paused === true)
   guest.socket.close()
-  await guest.closed
+  // Measure the break from disconnect. The local WebSocket close handshake
+  // can outlast this deliberately shortened retention period.
   await new Promise(resolve => setTimeout(resolve, 400))
   const returning = await connect(session.code)
-  assert.match((await returning.send({ type: 'resume', token: joined.session.token })).error ?? '', /expired/)
+  assert.deepEqual((await returning.send({ type: 'resume', token: joined.session.token })).session, joined.session)
+  const restored = await returning.stateWhen(s => s.paused === true)
+  assert.equal(restored.roundId, roundId)
+  assert.equal(restored.host, restored.me)
+  assert.equal(restored.choice, 0)
+  assert.equal(restored.players.length, 2)
+  await new Promise(resolve => setTimeout(resolve, 1600))
+  assert.deepEqual(await returning.send({ type: 'continue' }), {})
+  const next = await returning.stateWhen(s => s.phase === 'question')
+  assert.equal(next.round, 2)
+  await returning.send({ type: 'answer', roundId: next.roundId, choice: 0 })
+  await returning.stateWhen(s => s.phase === 'reveal')
+  assert.deepEqual(await returning.send({ type: 'pause' }), {})
+  returning.socket.close()
+  await returning.closed
+  await new Promise(resolve => setTimeout(resolve, 1900))
+  const expired = await connect(session.code)
+  assert.match((await expired.send({ type: 'resume', token: joined.session.token })).error ?? '', /expired/)
 })
 
 test('Global previews count the same local and provider cards as Play, without exposing questions', async t => {
@@ -856,4 +887,30 @@ test('Global previews count the same local and provider cards as Play, without e
     }
   }
   assert.equal(requests, 3, 'Both modes and Play reuse each filter cache')
+})
+
+test('zero reading time skips reveals after answers, timeout and disconnect while preserving review', async t => {
+  const connect = await fixture(t, { QUESTION_MS: '1200', REVEAL_MS: '10000' })
+  const host = await connect('new')
+  const { session } = await host.send({ type: 'create', name: 'Host' })
+  assert(session)
+  const guest = await connect(session.code)
+  assert((await guest.send({ type: 'join', name: 'Guest' })).session)
+  const rules = { mode: 'classic', goal: 70, suddenDeath: false, revealSeconds: 0 } as const
+  assert.deepEqual(await host.send({ type: 'rules', rules }), {})
+  assert.deepEqual(await host.send({ type: 'start' }), {})
+  for (let round = 1; round <= 5; round++) {
+    const state = await host.stateWhen(s => s.round === round && s.phase === 'question')
+    assert.equal(state.correct, undefined)
+    if (round === 2) continue
+    const answer = { type: 'answer', roundId: state.roundId, choice: 0 } as const
+    assert.deepEqual(await host.send(answer), {})
+    if (round < 3) assert.deepEqual(await guest.send(answer), {})
+    if (round === 3) guest.socket.close()
+  }
+  const result = await host.stateWhen(s => s.phase === 'finished')
+  assert(result.review)
+  assert.deepEqual(result.review.map(r => r.choice), [0, null, 0, 0, 0])
+  assert.equal(result.players.find(p => p.id === result.me)?.score,
+    result.review.reduce((sum, r) => sum + (r.points ?? 0), 0))
 })

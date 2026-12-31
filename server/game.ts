@@ -1,3 +1,6 @@
+import { speedBonus } from '../shared/scoring.ts'
+import { isCell } from '../shared/nearby.ts'
+import type { NearbyEnv } from './nearby.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { getCards, type BankEnv } from './bank.ts'
 import { defaultSettings, isFiltered, parseSettings } from '../shared/settings.ts'
@@ -8,15 +11,16 @@ import { takeMessage, type MessageWindow } from './limits.ts'
 import { quizDeckSource, type QuizEvent } from '../shared/telemetry.ts'
 import { avatars, reactions, defaultRules, type Card, type Reply, type State } from '../shared/protocol.ts'
 import {
-  allAnswered, balanceTeam, canStart, eligible, extendTie, onlinePlayers, parseRules, personalReview, performanceAwards,
+  roundPoints, allAnswered, balanceTeam, canStart, eligible, extendTie, onlinePlayers, parseRules, personalReview, performanceAwards,
   publicPlayers, resetScores, scoreRound, validProfile, type Room, type Member,
 } from './room-play.ts'
 
 const rematchMs = 3_000
 const reconnectMs = 90_000
+const pausedRoomMs = 24 * 60 * 60 * 1000
 
 interface Connection { id: string; code: string; create: boolean; window?: MessageWindow }
-interface Timing extends BankEnv { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string }
+interface Timing extends BankEnv, NearbyEnv { QUESTION_MS?: string; REVEAL_MS?: string; EMPTY_ROOM_MS?: string; PAUSED_ROOM_MS?: string }
 type Message = Record<string, unknown>
 
 function parse(raw: string | ArrayBuffer): Message {
@@ -78,6 +82,7 @@ export class QuizRoom extends DurableObject<Timing> {
 
   private reveal(room: Room) {
     scoreRound(room)
+    if (room.rules?.revealSeconds === 0) return this.begin(room)
     room.phase = 'reveal'
     room.deadline = Date.now() + this.revealMs(room)
   }
@@ -107,6 +112,15 @@ export class QuizRoom extends DurableObject<Timing> {
 
   private save(room?: Room) {
     const storage = this.ctx.storage
+    // Consent belongs to the current host connection, never a successor.
+    // Only the short-lived directory entry contains the approximate location.
+    if (room?.listing && (room.phase !== 'lobby' || room.players.length >= 12 ||
+        !room.players.some(p => p.id === room.host && p.online && p.socketId === room.listing?.socketId))) {
+      delete room.listing
+      this.ctx.waitUntil(this.env.NEARBY.getByName('directory').update(room.code, null).catch(() => {
+        // Directory entries also expire independently if removal fails.
+      }))
+    }
     // Consume the attempt with the persisted finish so later room activity cannot log it twice.
     const finishedAttempt = room?.phase === 'finished' ? room.attemptId : undefined
     if (room && finishedAttempt) delete room.attemptId
@@ -116,15 +130,17 @@ export class QuizRoom extends DurableObject<Timing> {
       logQuizEvent({ event: 'quiz_finished', attemptId: finishedAttempt, mode: 'live', rounds: room.cards.length })
     }
     if (!room?.players.length) return storage.deleteAlarm()
-    const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity)
+    const next = Math.min(room.deadline || Infinity, room.expiresAt || Infinity, room.listing?.until ?? Infinity)
     return Number.isFinite(next) ? storage.setAlarm(next) : storage.deleteAlarm()
   }
 
   alarm() {
     const room = this.load()
     const advanced = room && this.advance(room)
+    const expired = room?.listing && room.listing.until <= Date.now()
+    if (room && expired) delete room.listing
     const saved = this.save(room)
-    if (room && advanced) this.publish(room)
+    if (room && (advanced || expired)) this.publish(room)
     return saved
   }
 
@@ -134,7 +150,12 @@ export class QuizRoom extends DurableObject<Timing> {
     delete member.socketId
     if (leave) room.players = room.players.filter(p => p !== member)
     const next = room.players.find(p => p.online)
-    if (!next) room.expiresAt = Date.now() + (Number(this.env.EMPTY_ROOM_MS) || 300_000)
+    if (!next) {
+      // Preserve paused seats and review when every phone sleeps.
+      const grace = room.paused ? Number(this.env.PAUSED_ROOM_MS) || pausedRoomMs
+        : Number(this.env.EMPTY_ROOM_MS) || 300_000
+      room.expiresAt = Date.now() + grace
+    }
     else if (member.id === room.host) room.host = next.id
     if (room.phase === 'question' && allAnswered(room)) this.reveal(room)
   }
@@ -171,7 +192,9 @@ export class QuizRoom extends DurableObject<Timing> {
         if (!name) return { error: 'Enter a display name.' }
         if (!validProfile(data)) return { error: 'Invalid player profile.' }
         // Give dropped connections time to reclaim a seat before recycling it.
-        room.players = room.players.filter(p => p.online || !p.offlineAt || Date.now() - p.offlineAt < reconnectMs)
+        if (!room.paused) {
+          room.players = room.players.filter(p => p.online || !p.offlineAt || Date.now() - p.offlineAt < reconnectMs)
+        }
         if (room.players.some(p => p.name.toLowerCase() === name.toLowerCase())) {
           return { error: 'That name is taken. Try a different one.' }
         }
@@ -282,6 +305,8 @@ export class QuizRoom extends DurableObject<Timing> {
           return { error: 'Choose one of the answers.' }
         }
         member.choice = choice
+        member.bonus ??= []
+        member.bonus[room.round - 1] = speedBonus(room.deadline - Date.now(), this.questionMs(room))
         member.answered = true
         if (allAnswered(room)) this.reveal(room)
         return {}
@@ -306,7 +331,7 @@ export class QuizRoom extends DurableObject<Timing> {
       if (!socket.create || room) return ack({ error: 'Room unavailable. Please try again.' })
       room = {
         code: socket.code, host: '', players: [], cards: [], phase: 'lobby',
-        round: 0, roundId: '', deadline: 0, expiresAt: 0,
+        rules: defaultRules, round: 0, roundId: '', deadline: 0, expiresAt: 0,
       }
     }
     if (!room) return ack({ error: data.type === 'resume'
@@ -322,6 +347,26 @@ export class QuizRoom extends DurableObject<Timing> {
       ack(reply)
       this.publish(current)
       return saved
+    }
+    if (data.type === 'nearby') {
+      const host = room.players.find(p => p.id === room.host && p.socketId === socket.id && p.online)
+      if (!host) return finish(room, { error: 'Only the host can share a room nearby.' })
+      if (data.cell !== null && !isCell(data.cell)) return finish(room, { error: 'Invalid location.' })
+      if (data.cell && (room.phase !== 'lobby' || room.players.length >= 12)) {
+        return finish(room, { error: 'Only open lobbies can be listed nearby.' })
+      }
+      const cell = data.cell
+      // Serialize opt-in with starts, disconnects and host changes. A late
+      // response must never restore an old room snapshot or relist a game.
+      return this.ctx.blockConcurrencyWhile(async () => {
+        try {
+          await this.env.NEARBY.getByName('directory').update(room.code, cell ? { cell, host: host.name } : null)
+        } catch {
+          return ack({ error: 'Nearby sharing is unavailable. Listings expire within 90 seconds.' })
+        }
+        room.listing = cell ? { socketId: socket.id, until: Date.now() + 90_000 } : undefined
+        return finish(room, {})
+      })
     }
     const configuring = data.type === 'configure'
     if (!configuring && data.type !== 'start') return finish(room, this.handle(room, socket, data))
@@ -449,6 +494,7 @@ export class QuizRoom extends DurableObject<Timing> {
       if (!member.socketId) continue
       const state: State = {
         code: room.code, host: room.host, me: member.id, players,
+        nearby: !!room.listing && room.listing.until > Date.now(),
         recent: member.id === room.host && ['lobby', 'finished'].includes(room.phase) ? room.recent : undefined,
         review: room.phase === 'finished' ? personalReview(room, member) : undefined,
         rules: room.rules ?? defaultRules, standings: room.standings, awards: room.awards, paused: room.paused,
@@ -461,6 +507,7 @@ export class QuizRoom extends DurableObject<Timing> {
           category: card.category, prompt: card.prompt, options: card.options, source: card.source, flag: card.flag,
         } : undefined,
         choice: member.choice,
+        points: revealed ? roundPoints(room, member, room.round - 1) : undefined,
         correct: revealed ? card.correct : undefined,
         reference: revealed ? card.reference : undefined,
         explanation: revealed ? card.explanation : undefined,

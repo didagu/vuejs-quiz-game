@@ -1,7 +1,8 @@
 import type { Card } from './protocol.ts'
 
 export type ShareCard = Card & { proof?: string; questionId?: string; revision?: number }
-export interface Challenge { cards: ShareCard[]; score: number; seconds: number; expires: number }
+// Keep score as the correct count for legacy challenge links and clients.
+export interface Challenge { cards: ShareCard[]; score: number; points?: number; seconds: number; expires: number }
 export interface Daily { day: string; cards: Card[] }
 
 export function lagosDay(now = Date.now()) {

@@ -24,10 +24,10 @@ test('only genuine solo cards can be shared and reshared without player data', a
   const origin = 'http://' + worker.address + ':' + worker.port
   const daily = await (await fetch(origin + '/api/daily')).json() as Daily
   const cards = sample([...daily.cards, ...deck(2)], 12)
-  function send(items: unknown[], score = 3, from = origin) {
+  function send(items: unknown[], score = 3, from = origin, points?: number) {
     return fetch(origin + '/api/challenges', { method: 'POST',
       headers: { Origin: from, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cards: items, score, seconds: 15 }) })
+      body: JSON.stringify({ cards: items, score, points, seconds: 15 }) })
   }
   assert.equal((await send(cards, 13)).status, 400)
   assert.equal((await send(cards, 1, 'https://elsewhere.test')).status, 403)
@@ -41,6 +41,14 @@ test('only genuine solo cards can be shared and reshared without player data', a
   assert(!result.cards.some(c => 'name' in c || 'choice' in c))
   assert.equal(result.score, 3)
   assert.equal(result.seconds, 15)
+  assert.equal(result.points, undefined)
+  for (const invalid of [299, 600.5, 601]) assert.equal((await send(cards, 3, origin, invalid)).status, 400)
+  const timed = await send(cards, 3, origin, 472)
+  assert.equal(timed.status, 201)
+  const { id: timedId } = await timed.json() as { id: string }
+  const challenge = await (await fetch(origin + '/api/challenges/' + timedId)).json() as Challenge
+  assert.equal(challenge.points, 472)
+  assert.equal(challenge.score, 3)
   assert(result.expires > Date.now())
   assert.equal((await send(result.cards, 5)).status, 201)
 })
