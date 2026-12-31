@@ -1,3 +1,5 @@
+import { effectScope, watch } from 'vue'
+import { historyLimit, cardKey } from '../shared/sample.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { deck } from '../shared/questions.ts'
@@ -309,4 +311,132 @@ test('quick solo starts and finishes while telemetry is pending or unavailable',
   assert.ok(events.every(event => event.mode === 'quick' && event.attemptId === events[0].attemptId))
   assert.equal(events[1].outcome, 'started')
   assert.equal(events[1].deckSource, 'local')
+})
+
+function sharedHistory(t: TestContext, initial: string[] = []) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const store = {
+    ids: initial, denied: false,
+    blocked: false,
+    getItem() {
+      if (store.blocked) throw new Error('Read denied')
+      return JSON.stringify(store.ids)
+    },
+    setItem(_: string, value: string) {
+      if (store.denied) throw new Error('Storage full')
+      store.ids = JSON.parse(value)
+    },
+  }
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  return store
+}
+
+test('stale solo tabs send the latest history and preserve both games after reload', async t => {
+  const store = sharedHistory(t)
+  const request = mockQuestionFetch(t, async () => Response.json([]))
+  const first = useSolo()
+  const second = useSolo()
+  await first.startSolo(false)
+  await second.startSolo(false)
+  assert.deepEqual(JSON.parse(String(request.mock.calls[1].arguments[1]?.body)), first.recent)
+  assert.equal(new Set(store.ids).size, 20)
+  assert.deepEqual(useSolo().recent, second.recent)
+})
+
+test('solo availability reacts to storage events only during the setup scope', t => {
+  const store = sharedHistory(t)
+  const events = new EventTarget()
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: events })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'window') })
+  const scope = effectScope()
+  let preview = ''
+  scope.run(() => {
+    const { recent } = useSolo()
+    watch(() => JSON.stringify(recent), value => { preview = value }, { flush: 'sync' })
+  })
+  store.ids = ['new']
+  events.dispatchEvent(Object.assign(new Event('storage'), { key: 'quizbolt.solo.history.v1' }))
+  assert.equal(preview, '["new"]')
+  scope.stop()
+})
+
+const filtered = { count: 5, seconds: 0, categories: ['science'], difficulties: [], tags: [] }
+test('accepting a shorter offer keeps intervening plays and evicts only the oldest ids', async t => {
+  const store = sharedHistory(t, Array.from({ length: historyLimit }, (_, i) => String(i)))
+  mockQuestionFetch(t, async () => Response.json(trivia.slice(0, 1)))
+  const game = useSolo()
+  await game.startSolo(false, filtered)
+  const id = cardKey(game.offer.value!.cards[0])
+  store.ids = [...store.ids.slice(1), 'other-tab']
+  await game.acceptSolo()
+  assert.equal(store.ids.length, historyLimit)
+  assert.equal(store.ids[0], '2')
+  assert.deepEqual(store.ids.slice(-2), ['other-tab', id])
+})
+
+test('a fresh-only offer cannot replay a question just accepted elsewhere', async t => {
+  const store = sharedHistory(t)
+  mockQuestionFetch(t, async () => Response.json(trivia.slice(0, 1)))
+  const game = useSolo()
+  await game.startSolo(false, { ...filtered, freshOnly: true })
+  store.ids = [cardKey(game.offer.value!.cards[0])]
+  await game.acceptSolo()
+  assert.equal(game.solo.value, undefined)
+  assert.equal(game.offer.value, undefined)
+  assert.match(game.notice.value, /another tab/)
+})
+
+test('denied writes retain session history until storage recovers', async t => {
+  const store = sharedHistory(t, ['existing'])
+  store.denied = true
+  mockQuestionFetch(t, async () => Response.json([]))
+  const game = useSolo()
+  await game.startSolo(false)
+  const previous = [...game.recent]
+  store.denied = false
+  store.ids.push('other-tab')
+  await game.startSolo(false)
+  assert.equal(new Set(store.ids).size, 22)
+  assert.ok(previous.every(id => store.ids.includes(id)))
+})
+
+test('blocked reads cannot overwrite unseen history', async t => {
+  const store = sharedHistory(t, ['existing'])
+  store.blocked = true
+  mockQuestionFetch(t, async () => Response.json([]))
+  const game = useSolo()
+  await game.startSolo(false)
+  assert.deepEqual(store.ids, ['existing'])
+  assert.equal(game.recent.length, 10)
+  store.blocked = false
+  await game.startSolo(false)
+  assert.equal(new Set(store.ids).size, 21)
+})
+
+test('a cancelled game cannot commit when a queued history lock arrives', async t => {
+  const store = sharedHistory(t)
+  const original = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  let release!: () => void
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request: (_key: string, commit: () => void) => new Promise<void>(resolve => {
+      release = () => { commit(); resolve() }
+    }),
+  } })
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, 'locks', original)
+    else Reflect.deleteProperty(navigator, 'locks')
+  })
+  mockQuestionFetch(t, async () => Response.json(trivia.slice(0, 1)))
+  const game = useSolo()
+  await game.startSolo(false, filtered)
+  const accepting = game.acceptSolo()
+  game.cancelSolo()
+  release()
+  await accepting
+  assert.equal(game.solo.value, undefined)
+  assert.deepEqual(store.ids, [])
 })
