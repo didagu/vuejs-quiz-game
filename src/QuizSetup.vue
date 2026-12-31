@@ -1,3 +1,12 @@
+<script lang="ts">
+// Keep one recent-question history per mode across dialog openings.
+type Counts = { fresh: number; total: number }
+function createCache() {
+  return { history: '', pools: new globalThis.Map<string, Counts>() }
+}
+const availability = { live: createCache(), solo: createCache() }
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
@@ -33,32 +42,44 @@ const disabled = computed(() => props.busy || props.offline)
 
 const originals = computed(() => draft.value.edition === 'curated')
 const dynamic = computed(() => !draft.value.edition || draft.value.edition === 'global')
-const counts = ref<{ fresh: number; total: number }>()
+const counts = ref<Counts>()
 const failed = ref(false)
 const previewGlobal = ref(false)
 // Counts describe the pool, independent of game length, timer and replay policy.
 // Room status updates also resend the same history in a new array.
 const pool = computed(() => {
   const { edition, pack, categories, difficulties, tags } = draft.value
-  return JSON.stringify([edition, pack, categories, difficulties, tags])
+  return JSON.stringify([edition, pack, [...categories].sort(), [...difficulties].sort(), [...tags].sort()])
 })
 const history = computed(() => JSON.stringify(props.recent))
 watch(pool, () => { previewGlobal.value = false })
-watch([pool, history, previewGlobal], (_, __, cleanup) => {
-  counts.value = undefined
+const liveMode = computed(() => props.live)
+watch([pool, history, liveMode, previewGlobal], ([key, recent, isLive], _, cleanup) => {
+  const cache = isLive ? availability.live : availability.solo
+  if (cache.history !== recent) {
+    cache.pools.clear()
+    cache.history = recent
+  }
+  const cacheable = !dynamic.value
+  counts.value = cacheable ? cache.pools.get(key) : undefined
   failed.value = false
-  if (dynamic.value && !previewGlobal.value) return
+  if (counts.value || (!cacheable && !previewGlobal.value)) return
   const abort = new AbortController()
   const query = new URLSearchParams({ mode: props.live ? 'live' : 'solo', settings: JSON.stringify(draft.value) })
   const timer = setTimeout(async () => {
     try {
       const response = await fetch('/api/availability?' + query, {
-        method: 'POST', body: history.value, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+        method: 'POST', body: recent, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
       })
       if (!response.ok) throw new Error()
       const data = await response.json()
       if (!Number.isInteger(data.fresh) || !Number.isInteger(data.total)) throw new Error()
-      if (!abort.signal.aborted) counts.value = data
+      if (abort.signal.aborted) return
+      if (cacheable && cache.history === recent) {
+        if (cache.pools.size >= 64) cache.pools.delete(cache.pools.keys().next().value!)
+        cache.pools.set(key, { fresh: data.fresh, total: data.total })
+      }
+      counts.value = data
     } catch {
       if (!abort.signal.aborted) failed.value = true
     }

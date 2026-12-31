@@ -25,13 +25,31 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: `${output}/${name}.png`, fullPage: true, animations: 'disabled' })
 }
 
-async function verifyPackChanges(page: Page, mobile: boolean) {
+async function verifyPackChanges(page: Page, mobile: boolean, live: boolean) {
   const click = (id: string) => page.getByTestId(id).click()
   const pool = async (pack: Pack, expected: string) => {
     await click('pack-' + pack)
     await page.getByTestId('availability').filter({ hasText: '· ' + expected }).waitFor()
   }
   await pool('flags', '210 total flags')
+  await pool('countries', '156 total countries')
+  let requests = 0
+  const track = (request: import('playwright').Request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/availability' && JSON.parse(url.searchParams.get('settings')!).pack === 'flags') requests++
+  }
+  page.on('request', track)
+  await click('pack-flags')
+  const status = page.getByTestId('availability')
+  assert.match(await status.innerText(), /· 210 total flags/)
+  await click('setup-cancel')
+  await click(live ? 'custom-live' : 'custom-solo')
+  await click('edition-geo')
+  await click('pack-flags')
+  assert.match(await status.innerText(), /· 210 total flags/)
+  await page.waitForTimeout(350) // Allow the request debounce to expire.
+  page.off('request', track)
+  assert.equal(requests, 0)
   const rules = mobile ? await openSetupSheet(page, 'rules') : undefined
   await (rules ?? page).getByTestId('difficulty-hard').click()
   if (rules) await closeSetupSheet(rules)
@@ -60,7 +78,7 @@ async function setup(page: Page, pack: Pack, live: boolean) {
   assert.equal(await page.getByTestId('pack-world').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByTestId('topic-search').count(), 0)
   for (const name of packs) await page.getByTestId(`pack-${name}`).waitFor()
-  if (pack === 'flags') await verifyPackChanges(page, mobile)
+  if (pack === 'flags') await verifyPackChanges(page, mobile, live)
   if (pack !== 'world') await page.getByTestId(`pack-${pack}`).click()
   assert.equal(await page.getByTestId(`pack-${pack}`).getAttribute('aria-pressed'), 'true')
   const captureSetup = mobile && !live && pack === 'world'
