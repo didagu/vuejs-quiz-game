@@ -1,10 +1,12 @@
 # World geography question bank
 
-The game uses a curated list of 156 countries across Africa, Asia, Europe, the Americas, and Oceania. Easy, medium, and hard have 52 entries each. The levels reflect how familiar the countries and capitals are likely to be to a general audience.
+Countries, World capitals and World mix use a curated list of 156 countries across Africa, Asia, Europe, the Americas, and Oceania. Easy, medium, and hard have 52 entries each. The levels reflect how familiar the countries and capitals are likely to be to a general audience.
 
 Each row in `server/world.ts` contains a lowercase ISO 3166-1 alpha-2 country code, an English country name, a capital, and a difficulty. Country names include a definite article where it belongs in a sentence. Capital names retain common diacritics and English spellings.
 
-The bank omits countries with multiple seats of government, disputed or changing capital answers, and selected flag lookalikes. Romania stays in the bank and Chad is omitted. Monaco and Indonesia are both omitted.
+This list omits countries with multiple seats of government, disputed or changing capital answers, and selected flag lookalikes. Both solo and live games use the full list. Each game in World mix draws at most one clue per country. The fresh count includes each country that has at least one unused clue.
+
+World flags adds [54 entries](../server/extra-flags.ts) using codes and names adapted from the flag-icons catalogue. The 210 entries include countries and territories. There are 58 Easy, 75 Medium and 77 Hard flags. The Afghanistan clue explicitly asks about the historical tricolour. Similar designs such as Indonesia and Monaco never appear as competing answers.
 
 - The [Countries dataset](https://github.com/mledoze/countries) supplies the initial codes, country names and capitals. The adapted [world data](../server/world.ts) is available under the same [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 - [GeoNames country information](https://www.geonames.org/countries/) provides an independent country and capital reference.

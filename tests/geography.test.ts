@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { geographyCards, stateCard, states, worldCard } from '../server/geography.ts'
-import { modeFor } from '../server/mode.ts'
+import { flags, geographyCards, stateCard, states, worldCard } from '../server/geography.ts'
+import { catalogue } from '../server/catalogue.ts'
 import { world } from '../server/world.ts'
 import { cardKey, mixDeck, sample } from '../shared/sample.ts'
 import { defaultSettings, describeSettings, geoPacks, isFiltered, parseSettings, type QuizSettings } from '../shared/settings.ts'
@@ -81,14 +81,15 @@ test('every state is playable in opposite directions and Abuja is excluded', () 
 test('each mode can fill long games at every level and even a short world mix includes all three formats', () => {
   for (const mode of ['live', 'solo'] as const) {
     for (const level of ['easy', 'medium', 'hard']) {
-      const pool = world.filter(([code, , , difficulty]) => modeFor(code) === mode && difficulty === level)
+      const pool = world.filter(([, , , difficulty]) => difficulty === level)
       for (const pack of [...formats, 'world']) {
         const settings = { ...geo, pack, difficulties: [level] }
         const cards = mixDeck(geographyCards(mode, settings), [], 20, [])
         assert.equal(cards.length, 20)
         for (const card of cards) {
           const answer = card.options[card.correct]
-          assert.ok(pool.some(([code, name, capital]) => card.flag ? code === card.flag :
+          if (card.flag) assert.ok(flags.some(([code, , difficulty]) => code === card.flag && difficulty === level))
+          else assert.ok(pool.some(([, name, capital]) =>
             card.category === geoPacks.capitals ? capital === answer : name.replace(/^the /, '') === answer))
         }
       }
@@ -96,10 +97,46 @@ test('each mode can fill long games at every level and even a short world mix in
     const mix = mixDeck(geographyCards(mode, { ...geo, count: 5 }), [], 5, [])
     assert.deepEqual(new Set(mix.map(card => card.category)), new Set(formats.map(key => geoPacks[key])))
     assert.equal(mixDeck(geographyCards(mode, { ...geo, pack: 'nigeria' }), [], 20, []).length, 20)
-    const flags = geographyCards(mode, { ...geo, pack: 'flags' })
+    const flagDeck = geographyCards(mode, { ...geo, pack: 'flags' })
     const recent: string[] = []
-    const first = mixDeck(flags, [], 10, recent)
-    const second = mixDeck(flags, [], 10, recent)
+    const first = mixDeck(flagDeck, [], 10, recent)
+    const second = mixDeck(flagDeck, [], 10, recent)
     assert.equal(new Set([...first, ...second].map(cardKey)).size, 20)
+  }
+})
+
+test('all 210 flags have artwork, unique answers and no ambiguous lookalike choices', () => {
+  const names = new Map(flags.map(([code, name]) => [code, name.replace(/^the /, '')]))
+  assert.equal(flags.length, 210)
+  assert.equal(names.size, 210)
+  assert.equal(new Set(names.values()).size, 210)
+  for (const card of geographyCards('live', { ...geo, pack: 'flags' })) {
+    assert.match(readFileSync(`dist/flags/${card.flag}.svg`, 'utf8'), /<svg /)
+    verifyAnswer(card, names.get(card.flag!)!)
+    for (const pair of [['mc', 'id'], ['ro', 'td'], ['nl', 'lu']]) {
+      if (pair.includes(card.flag!)) assert.equal(card.options.filter(option => pair.some(code => names.get(code) === option)).length, 1)
+    }
+  }
+})
+
+test('solo and live availability matches playable unique cards through exhaustion at every difficulty', () => {
+  for (const mode of ['live', 'solo'] as const) {
+    for (const pack of ['flags', 'countries', 'capitals', 'nigeria']) {
+      for (let mask = 0; mask < (pack === 'nigeria' ? 1 : 8); mask++) {
+        const difficulties = ['easy', 'medium', 'hard'].filter((_, index) => mask & (1 << index))
+        const settings = { ...geo, pack, difficulties, freshOnly: true }
+        const levels = pack === 'flags' ? flags.map(row => row[2]) : world.map(row => row[3])
+        const size = pack === 'nigeria' ? 36 : levels.filter(level => !mask || difficulties.includes(level)).length
+        const recent: string[] = []
+        for (let remaining = size; remaining >= 0; remaining = Math.max(0, remaining - 20)) {
+          const { cards, fresh, total } = catalogue(mode, settings, recent)
+          assert.equal(total, size)
+          assert.equal(fresh, remaining)
+          assert.equal(mixDeck(cards, [], 20, recent, true).length, Math.min(20, remaining))
+          if (!remaining) break
+        }
+        assert.equal(new Set(recent).size, size)
+      }
+    }
   }
 })

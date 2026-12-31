@@ -53,12 +53,12 @@ Choose **Custom solo** or **Edit quiz** in a lobby, then **Geography**. The defa
 
 | Pack | What you see | What you pick |
 | --- | --- | --- |
-| World flags | A national flag | The country |
+| World flags | A flag | The country or territory |
 | Countries | A capital city | The country |
 | World capitals | A country | Its capital |
 | Nigerian states | A state or state capital | Its matching capital or state |
 
-The world packs cover 156 countries across solo and live play. Each country belongs to one mode. Choose Easy, Medium, Hard or a combination. The optional Nigerian states pack includes all 36 states in each mode and has no difficulty filter. The Worker supplies the questions and QuizBolt serves the flag images locally, even with `TRIVIA_URL=off`. See the [sources and licenses](content/geography.md).
+Both modes include 210 flags from countries and territories. Countries, World capitals and World mix each cover 156 countries with unambiguous capital clues. World mix counts countries and deals just one clue per country in a game. Choose Easy, Medium, Hard or a combination. Clear the difficulty beside the count to see the full pack. Switching to Nigerian states and back keeps your chosen difficulty while editing. The optional Nigerian states pack includes all 36 states in each mode and has no difficulty filter. The Worker supplies the questions and QuizBolt serves the flag images locally, even with `TRIVIA_URL=off`. See the [sources and licenses](content/geography.md).
 
 ## Naija Edition
 
