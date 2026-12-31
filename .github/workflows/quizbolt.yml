@@ -40,6 +40,11 @@ jobs:
         env:
           DEMO_CHROME_CHANNEL: chrome
 
+      - name: Verify host refresh, answer recovery and stalled room connections
+        run: npm run test:host-refresh && npm run test:stalled-room
+        env:
+          DEMO_CHROME_CHANNEL: chrome
+
       - name: Verify nearby discovery, speed scoring, instant rounds and rapid settings changes
         run: npm run test:nearby && npm run test:party-flash
         env:
