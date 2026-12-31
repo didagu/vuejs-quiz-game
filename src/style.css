@@ -1,4 +1,6 @@
 :root {
+  /* Keep the pressed state and keyboard focus ring without a browser tap overlay. */
+  -webkit-tap-highlight-color: transparent;
   --ink: #211d31;
   --paper: #fff9ea;
   --mint: #89e6c3;
