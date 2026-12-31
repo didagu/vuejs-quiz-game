@@ -72,13 +72,16 @@ defineExpose({ open })
 </template>
 
 <style scoped>
-dialog.community[open] { display:flex; flex-direction:column; overflow:hidden; max-height:92dvh; width:min(100%,580px) }
+dialog.community[open] { display:flex; flex-direction:column; overflow:hidden; max-height:var(--sheet-max-height, 92dvh); width:min(100%,580px) }
 @media(min-width:851px) {
   dialog.community[open] { max-width:90vw; padding:24px 30px }
   .sheet-content { padding:8px 10px 18px; margin:0 -10px }
 }
 .sheet-heading { display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex:none }
-.sheet-content { min-height:0; overflow-y:auto; overscroll-behavior:contain }
+.sheet-content { min-height:0; overflow-y:auto; overscroll-behavior:contain; scroll-padding-block:10px }
+/* On a short keyboard viewport, let the heading and submit action scroll away. */
+:global(.short-viewport dialog.community[open]) { overflow-y:auto; scroll-padding-block:10px }
+:global(.short-viewport .community .sheet-content) { overflow:visible; flex:none }
 .sheet-actions { display:block; flex:none; padding-top:.7rem; border-top:1px solid #211d3126 }
 fieldset { padding:0; margin:0; border:0; min-width:0; display:grid; gap:.85rem }
 [role=alert] { margin:.4rem 0 .8rem; border-left:5px solid #aa2d19; padding:.25rem .65rem; background:#ffe0db; font-weight:700; font-size:.9rem }

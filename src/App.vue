@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSounds } from './sounds.ts'
+import { useSheetViewport } from './useSheetViewport.ts'
 import { computed, ref, watch, nextTick, onScopeDispose } from 'vue'
 import { ArrowRight, ArrowLeft, DoorOpen, Plus, SlidersHorizontal, Trophy, UserRound, Users, Zap } from '@lucide/vue'
 import SiteInfo, { type Section } from './SiteInfo.vue'
@@ -127,6 +128,7 @@ const custom = ref<QuizSettings>()
 // Also cover phones wider than the mobile breakpoint when held sideways.
 const compact = window.matchMedia('(max-width: 850px), (pointer: coarse) and (max-height: 500px)')
 const mobile = ref(compact.matches)
+useSheetViewport(mobile)
 function updateLayout() { mobile.value = compact.matches }
 compact.addEventListener('change', updateLayout)
 onScopeDispose(() => compact.removeEventListener('change', updateLayout))

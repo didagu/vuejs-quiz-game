@@ -14,6 +14,7 @@ const props = defineProps<{
 const active = defineModel<string>('active', { required: true })
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const heading = useTemplateRef<HTMLHeadingElement>('heading')
+const content = useTemplateRef<HTMLDivElement>('content')
 watch(active, async (current, previous) => {
   // Wait for the parent to reveal the overview before returning focus.
   await nextTick()
@@ -23,7 +24,10 @@ watch(active, async (current, previous) => {
 </script>
 
 <template>
-  <slot v-if="!mobile"/>
+  <template v-if="!mobile">
+    <slot name="filter"/>
+    <slot/>
+  </template>
   <template v-else>
     <button ref="trigger" class="summary" :class="{ 'rules-summary': kind === 'rules' }"
       :data-testid="'setup-' + kind" :aria-expanded="active === kind" @click="active = kind">
@@ -35,9 +39,13 @@ watch(active, async (current, previous) => {
     <Teleport v-if="active === kind" to="dialog.setup">
       <div class="sheet-heading">
         <h2 ref="heading" id="sheet-title" tabindex="-1">{{ title }}</h2>
+        <slot name="detail"/>
         <button class="bare" :aria-label="'Close ' + title" @click="active = ''"><X/></button>
       </div>
-      <div class="sheet-content">
+      <fieldset v-if="$slots.filter" class="sheet-filter" :disabled="busy" @input="content?.scrollTo(0, 0)">
+        <slot name="filter"/>
+      </fieldset>
+      <div ref="content" class="sheet-content">
         <fieldset :disabled="busy"><slot/></fieldset>
       </div>
       <button class="mint wide" data-testid="setup-done" @click="active = ''">Done <ArrowRight/></button>
