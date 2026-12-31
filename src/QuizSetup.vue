@@ -481,7 +481,7 @@ button:disabled { opacity: .65 }
 }
 .availability { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .55rem; font-size: .82rem; font-weight: 700 }
 .clear-levels { display: block; min-height: 44px; text-decoration: underline; text-align: left }
-.preview-global { text-decoration: underline; min-height: 44px; text-align: left }
+.preview-global { display: inline-flex; text-decoration: underline; min-height: 44px; text-align: left }
 .availability label { display: flex; align-items: center; min-height: 44px; gap: .4rem; white-space: nowrap; cursor: pointer }
 .availability input { width: 18px; height: 18px; padding: 0; margin: 0; accent-color: var(--ink); appearance: auto }
 @media(max-width: 420px) {
