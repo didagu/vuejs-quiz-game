@@ -2,6 +2,7 @@ import type { Card } from '../shared/protocol.ts'
 import { cardKey, freshness, shuffle } from '../shared/sample.ts'
 import { geoPacks, type QuizSettings } from '../shared/settings.ts'
 import { modeFor, type Mode } from './mode.ts'
+import { extraFlags } from './extra-flags.ts'
 import { world } from './world.ts'
 
 // Abuja is in the Federal Capital Territory, outside the 36 states.
@@ -37,28 +38,55 @@ export function stateCard([state, capital]: typeof states[number], mode: Mode): 
 const formats = ['flags', 'countries', 'capitals'] as const
 const countryName = (name: string) => name.replace(/^the /, '')
 
+// The flag pack can include places without a single unambiguous capital.
+// World mix stays on the common set so every country supports all three clues.
+export const flags = [
+  ...world.map(([code, name, , level]) => [code, name, level] as const),
+  ...extraFlags,
+]
+const similarFlags = [
+  ['id', 'mc'], ['td', 'ro', 'md', 'ad'], ['nl', 'lu'], ['sv', 'ni', 'hn'],
+  ['ci', 'ie'], ['ps', 'jo', 'sd'], ['lr', 'us', 'my'], ['qa', 'bh'],
+]
+const flagChoices = new Map(flags.map(([code, , level]) => {
+  const similar = similarFlags.find(group => group.includes(code)) ?? []
+  return [code, flags.filter(([other, , difficulty]) =>
+    difficulty === level && other !== code && !similar.includes(other)).map(([, name]) => countryName(name))]
+}))
+
+function flagCard([code, name]: typeof flags[number]): Card {
+  const historic = code === 'af'
+  return {
+    source: 'geography', category: geoPacks.flags, flag: code,
+    prompt: historic ? 'Which country used this tricolour before 2021?' : 'Which country or territory does this flag represent?',
+    options: [countryName(name), ...shuffle(flagChoices.get(code)!).slice(0, 3)], correct: 0,
+    explanation: historic ? 'Afghanistan used this black, red and green tricolour before 2021.' :
+      `This is the flag of ${name}.`,
+    reference: 'https://flagicons.lipis.dev/',
+  }
+}
+
 export function worldCard([code, country, capital, level]: typeof world[number], format: typeof formats[number]): Card {
+  if (format === 'flags') return flagCard([code, country, level])
   const peers = world.filter(row => row[3] === level)
-  const flag = format === 'flags'
   const askCapital = format === 'capitals'
   return {
     source: 'geography', category: geoPacks[format],
-    ...(flag ? { flag: code } : {}),
-    prompt: flag ? 'Which country flies this flag?' :
-      askCapital ? `What is the capital of ${country}?` : `${capital} is the capital of which country?`,
+    prompt: askCapital ? `What is the capital of ${country}?` : `${capital} is the capital of which country?`,
     options: askCapital ? choices(capital, peers.map(row => row[2])) :
       choices(countryName(country), peers.map(row => countryName(row[1]))),
     correct: 0, explanation: `${capital} is the capital of ${country}.`,
-    reference: flag ? 'https://flagicons.lipis.dev/' : code === 'kz' ?
-      'https://www.gov.kz/memleket/entities/astana?lang=en' : 'https://www.geonames.org/countries/',
+    reference: code === 'kz' ? 'https://www.gov.kz/memleket/entities/astana?lang=en' : 'https://www.geonames.org/countries/',
   }
 }
 
 export function geographyPool(mode: Mode, settings: QuizSettings, recent: string[] = []): Card[] {
   if (settings.pack === 'nigeria') return states.map(row => stateCard(row, mode))
 
-  const pool = world.filter(([code, , , level]) => modeFor(code) === mode &&
-    (!settings.difficulties.length || settings.difficulties.includes(level)))
+  // Both modes cover the whole atlas. Each room and solo player tracks its own history.
+  const matches = (level: string) => !settings.difficulties.length || settings.difficulties.includes(level)
+  if (settings.pack === 'flags') return flags.filter(row => matches(row[2])).map(flagCard)
+  const pool = world.filter(row => matches(row[3]))
   const selected = formats.find(key => key === settings.pack)
   if (selected) return pool.map(row => worldCard(row, selected))
 

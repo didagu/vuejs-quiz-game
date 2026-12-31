@@ -28,7 +28,7 @@ button, input {
   min-height: 46px;
 }
 button { cursor: pointer; font-weight: 800; justify-content: center; box-shadow: 3px 4px var(--ink); transition: transform .16s, box-shadow .16s }
-button:enabled:hover { transform: translate(-1px,-2px); box-shadow: 5px 6px var(--ink) }
+@media (hover: hover) { button:enabled:hover { box-shadow: 5px 6px var(--ink) } }
 button:enabled:active { transform: translate(2px,3px); box-shadow: 1px 1px var(--ink) }
 button:disabled { cursor: default }
 button:focus-visible, input:focus-visible { outline: 4px solid #5842df; outline-offset: 5px }

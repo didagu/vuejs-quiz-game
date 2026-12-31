@@ -8,7 +8,7 @@ const worker = await unstable_dev('server/index.ts', {
 })
 try {
   const env = { ...process.env, DEMO_URL: `http://${worker.address}:${worker.port}` }
-  for (const file of ['invites', 'ux']) {
+  for (const file of ['invites', 'ux', 'setup-layout', 'geography']) {
     const child = spawn(process.execPath, ['--import', 'tsx', `tests/${file}.e2e.ts`], { env, stdio: 'inherit' })
     const result = await new Promise<number | null>((resolve, reject) => {
       child.once('error', reject)

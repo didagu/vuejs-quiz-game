@@ -31,7 +31,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run deploy:check
-      - name: Verify invites, room recovery and solo play in Chrome
+      - name: Verify invites, room recovery, solo play and geography in Chrome
         run: npm run test:browser
         env:
           DEMO_CHROME_CHANNEL: chrome

@@ -1,6 +1,6 @@
 import type { Result, Run } from './progress.ts'
-import { ref, shallowRef } from 'vue'
-import { historyLimit, identify, mixDeck } from '../shared/sample.ts'
+import { getCurrentScope, onScopeDispose, reactive, ref, shallowRef } from 'vue'
+import { cardKey, historyLimit, identify, mixDeck } from '../shared/sample.ts'
 import type { Card, State } from '../shared/protocol.ts'
 import { deck } from '../shared/questions.ts'
 import { defaultSettings, geoPacks, isFiltered, type QuizSettings } from '../shared/settings.ts'
@@ -38,22 +38,40 @@ async function fetchCards(signal: AbortSignal, settings: QuizSettings, recent: s
 
 const historyKey = 'quizbolt.solo.history.v1'
 
-function loadHistory(): string[] {
+function loadHistory(): string[] | undefined {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
     if (Array.isArray(saved)) return saved.filter(id => typeof id === 'string' && id.length <= 64).slice(-historyLimit)
-  } catch { /* Storage unavailable. */ }
+  } catch (error) { return error instanceof SyntaxError ? [] : undefined }
   return []
 }
 
 export function useSolo() {
   const solo = ref<Solo>()
   const pending = shallowRef<AbortController>()
-  const recent = loadHistory()
+  const recent = reactive(loadHistory() ?? [])
+  let unsaved: string[] = []
+
+  function refreshHistory() {
+    const stored = loadHistory()
+    if (!stored) return false
+    const pendingIds = new Set(unsaved)
+    const merged = [...stored.filter(id => !pendingIds.has(id)), ...unsaved].slice(-historyLimit)
+    recent.splice(0, recent.length, ...merged)
+    return true
+  }
+
+  if (typeof window !== 'undefined' && getCurrentScope()) {
+    const sync = (event: StorageEvent) => {
+      if (event.key === historyKey || event.key === null) refreshHistory()
+    }
+    window.addEventListener('storage', sync)
+    onScopeDispose(() => window.removeEventListener('storage', sync))
+  }
 
   const notice = ref('')
   const offer = shallowRef<{
-    cards: Card[]; settings: QuizSettings; history: string[]; track: ReturnType<typeof trackQuizAttempt>
+    cards: Card[]; settings: QuizSettings; track: ReturnType<typeof trackQuizAttempt>
   }>()
 
   function clearOffer() {
@@ -61,15 +79,48 @@ export function useSolo() {
     offer.value = undefined
   }
 
-  function acceptSolo() {
-    if (!offer.value) return
-    const { cards, settings, history, track } = offer.value
-    recent.splice(0, recent.length, ...history)
-    try { localStorage.setItem(historyKey, JSON.stringify(recent)) } catch { /* Keep session history. */ }
-    solo.value = new Solo(settings.seconds, undefined, cards, () => {
-      track({ event: 'quiz_finished', rounds: cards.length })
-    })
-    clearOffer()
+  async function acceptSolo() {
+    const selected = offer.value
+    if (!selected || pending.value) return
+    const request = new AbortController()
+    pending.value = request
+    let started = false
+    function commit() {
+      started = true
+      if (pending.value !== request || offer.value !== selected || !selected) return
+      const { cards, settings, track } = selected
+      const readable = refreshHistory()
+      if (settings.freshOnly && cards.some(card => recent.includes(cardKey(card)))) {
+        clearOffer()
+        notice.value = 'Some questions were played in another tab. Start again for fresh questions.'
+        return
+      }
+      // Append just this deal, never the snapshot from when the offer was made.
+      const ids = cards.map(cardKey)
+      const next = [...recent.filter(id => !ids.includes(id)), ...ids].slice(-historyLimit)
+      recent.splice(0, recent.length, ...next)
+      unsaved = [...unsaved.filter(id => !ids.includes(id)), ...ids].slice(-historyLimit)
+      if (readable) {
+        try {
+          localStorage.setItem(historyKey, JSON.stringify(next))
+          unsaved = []
+        } catch { /* Retry the unsaved deals with the next game. */ }
+      }
+      solo.value = new Solo(settings.seconds, undefined, cards, () => {
+        track({ event: 'quiz_finished', rounds: cards.length })
+      })
+      clearOffer()
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.locks) {
+        await navigator.locks.request(historyKey, commit)
+      } else commit()
+    } catch (error) {
+      if (started) throw error
+      commit()
+    } finally {
+      if (pending.value === request) pending.value = undefined
+    }
   }
 
   async function startSolo(timed: boolean, customSettings?: QuizSettings) {
@@ -82,11 +133,13 @@ export function useSolo() {
     const requestedAt = performance.now()
     track({ event: 'quiz_start_requested' })
     const timeout = setTimeout(() => request.abort(), 3000)
+    refreshHistory()
     const remote = await fetchCards(request.signal, settings, recent)
     clearTimeout(timeout)
     // Leaving the screen cancels the game. A timeout still starts a local quiz.
     if (pending.value !== request) return
     pending.value = undefined
+    refreshHistory()
     const history = [...recent]
     const local = isFiltered(settings) ? [] : deck(24)
     const cards = mixDeck(remote ?? [], local, settings.count, history, settings.freshOnly)
@@ -99,16 +152,22 @@ export function useSolo() {
       return
     }
     const shorter = cards.length < settings.count
+    offer.value = { cards, settings, track }
+    if (!shorter) {
+      await acceptSolo()
+      if (pending.value) return
+      if (!solo.value) {
+        if (notice.value) track({ event: 'quiz_start_resolved', outcome: 'no_matches', durationMs })
+        return
+      }
+    }
     track({
       event: 'quiz_start_resolved', outcome: shorter ? 'shorter_offered' : 'started',
       durationMs, rounds: cards.length, deckSource: quizDeckSource(cards),
     })
-    offer.value = { cards, settings, history, track }
     if (shorter) {
       notice.value = `Only ${cards.length} of ${settings.count} questions are ready. Play a shorter quiz or change your filters.`
-      return
     }
-    acceptSolo()
   }
 
   function cancelSolo() {

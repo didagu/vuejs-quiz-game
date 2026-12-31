@@ -158,6 +158,11 @@ async function applySettings(settings: QuizSettings) {
   if (solo.value) setup.value = undefined
 }
 
+async function acceptOffer() {
+  await acceptSolo()
+  if (solo.value) setup.value = undefined
+}
+
 function replaySolo() {
   if (!custom.value) return startSolo(timed.value)
   setup.value = custom.value
@@ -292,7 +297,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
   <p v-if="offline && !setup" data-testid="offline" role="status" class="notice">Connection lost. Rejoining your room…</p>
   <QuizSetup v-if="setup" ref="editor" :initial="setup" :live="!!room" :mobile="mobile" :busy="!!pending || busy" :offline="offline"
     :recent="room ? (room.recent ?? []) : recent" :notice="room ? error : notice" :available="offer?.cards.length"
-    @cancel="closeSetup" @submit="applySettings" @accept="acceptSolo(); setup=undefined"
+    @cancel="closeSetup" @submit="applySettings" @accept="acceptOffer"
     @changed="clearOffer(); error=''"/>
   <main v-if="!info && !game && !offline" class="home">
     <div class="hero">

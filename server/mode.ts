@@ -2,8 +2,8 @@ import { promptKey } from '../shared/sample.ts'
 
 export type Mode = 'solo' | 'live'
 
-// A prompt always belongs to the same mode, even across refreshes. A caller
-// cycling through /api/solo cannot retrieve the live pool's answer keys.
+// Partition trivia prompts consistently across refreshes. Geography uses
+// this only to choose the direction of each Nigerian state question.
 export function modeFor(prompt: string): Mode {
   let hash = 0
   for (const char of promptKey(prompt)) hash = Math.imul(hash, 31) + char.charCodeAt(0)
