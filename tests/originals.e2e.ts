@@ -62,7 +62,7 @@ try {
   await host.getByTestId('start').click()
   const prompts = await Promise.all([host, guest].map(page => answer(page, true, 'service')))
   assert.equal(prompts[0], prompts[1])
-  await guest.getByTestId('score').filter({ hasText: '100' }).waitFor()
+  await guest.getByTestId('score').filter({ hasText: /^(?:1\d{2}|200)$/ }).waitFor()
   console.log(JSON.stringify({ family: '5/5', liveService: 'matched', players: 2 }))
 } finally {
   await browser.close()

@@ -81,7 +81,7 @@ test('every question survives shuffling, scores exactly one of four choices and 
       game.answer(choice)
       game.answer(card.correct)
       const right = card.options[choice] === entry.answer
-      assert.equal(state.players[0].score, right ? 100 : 0, entry.fact)
+      assert.equal(state.players[0].score, right ? 200 : 0, entry.fact)
       assert.equal(state.correct, card.correct, entry.fact)
       assert.equal(state.explanation, entry.explanation, entry.fact)
       assert.equal(state.reference, entry.source, entry.fact)
