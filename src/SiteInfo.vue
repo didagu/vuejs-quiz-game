@@ -14,7 +14,8 @@ defineEmits<{ back: [] }>()
     <template v-if="section === 'About'">
       <p>QuizBolt is a trivia game for solo players, friends and families. Try ten questions in Quick Play or build a custom quiz with Global, Naija, Geography or Originals questions.</p>
       <p>To play together, create a room and share its six-character code. Up to 12 people can play on their own devices. Once two people are online, the host can start.</p>
-      <p>Each correct answer earns 100 points. Tied players share the win by default.</p>
+      <p>Nearby rooms are optional. When you list a lobby or search, QuizBolt rounds your location on your device. Players within roughly 200 metres can see a listed host’s name and room code. Uncheck Show nearby to stop sharing. Listings expire within 90 seconds without a refresh.</p>
+      <p>Every correct answer earns 100 points plus up to 100 for speed. The bonus drops by 10 points per second on a 10-second question. Untimed games give you 15 seconds to earn a bonus and unlimited time for the base points. Tied players share the win by default.</p>
     </template>
     <template v-else-if="section === 'Credits'">
       <h2>Global</h2>

@@ -80,7 +80,7 @@ const progress = computed(() => {
       <div role="status" class="feedback" tabindex="-1">
         <template v-if="reveal">
           <div class="outcome">
-            <strong>{{ watching ? 'Answer revealed' : game.choice===game.correct ? 'Correct! +100' : game.choice===null ? 'Time’s up!' : 'Not quite!' }}</strong>
+            <strong>{{ watching ? 'Answer revealed' : game.choice===game.correct ? 'Correct! +' + (game.points ?? 100) : game.choice===null ? 'Time’s up!' : 'Not quite!' }}</strong>
             <button v-if="hasMore" class="bare more" aria-label="Show full explanation"
               @click="details?.showModal()">More</button>
           </div>

@@ -2,12 +2,13 @@ import type { Card } from '../shared/protocol.ts'
 import { cardKey, sample } from '../shared/sample.ts'
 
 export interface Result extends Card {
+  points?: number
   answer: string
   choice: number | null
   status: 'correct' | 'wrong' | 'missed' | 'waiting'
 }
 
-export type Run = { kind: 'daily'; day: string; practice?: boolean } | { kind: 'challenge'; target: number } | { kind: 'retry' }
+export type Run = { kind: 'daily'; day: string; practice?: boolean } | { kind: 'challenge'; target: number; points?: number } | { kind: 'retry' }
 interface Tally { right: number; total: number }
 export interface Progress {
   games: number
@@ -15,13 +16,24 @@ export interface Progress {
   best: number
   categories: Record<string, Tally>
   questions: Record<string, Tally>
-  daily?: { day: string; grid: string; score: number; streak: number; best: number }
+  daily?: { day: string; grid: string; score: number; points?: number; streak: number; best: number }
   last?: { review: Result[]; id: string }
   live?: { review: Result[]; id: string }
 }
 
 export function emptyProgress(): Progress {
   return { games: 0, best: 0, answers: { right: 0, total: 0 }, questions: {}, categories: {} }
+}
+
+export function totalPoints(review: Result[]) {
+  return review.reduce((sum, item) => sum + (item.status === 'correct' ? item.points ?? 100 : 0), 0)
+}
+
+export function challengeOutcome(run: Extract<Run, { kind: 'challenge' }>, review: Result[]) {
+  // Before speed scoring, challenge links only stored the number correct.
+  const earned = run.points === undefined ? review.filter(item => item.status === 'correct').length : totalPoints(review)
+  const target = run.points ?? run.target
+  return earned === target ? 'It’s a tie!' : earned > target ? 'You won!' : 'Your friend won!'
 }
 
 export function accuracy(tally: Tally) {
@@ -61,7 +73,10 @@ export function record(progress: Progress, review: Result[], id: string, live: b
   let streak = 0
   let score = 0
   for (const item of review) {
-    if (item.status === 'waiting') continue
+    if (item.status === 'waiting') {
+      streak = 0
+      continue
+    }
     const right = item.status === 'correct'
     if (right) score++
     streak = right ? streak + 1 : 0
@@ -78,7 +93,7 @@ export function record(progress: Progress, review: Result[], id: string, live: b
     const days = last && dayGap(last.day, run.day) === 1 ? last.streak + 1 : 1
     const squares = review.map(item => item.status === 'correct' ? '🟩' : '⬜')
     const grid = [squares.slice(0, 5), squares.slice(5)].filter(row => row.length).map(row => row.join('')).join('\n')
-    progress.daily = { day: run.day, score, grid, streak: days, best: Math.max(days, last?.best ?? 0) }
+    progress.daily = { day: run.day, score, points: totalPoints(review), grid, streak: days, best: Math.max(days, last?.best ?? 0) }
   }
   return true
 }

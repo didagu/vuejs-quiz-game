@@ -272,7 +272,8 @@ header:has(~ .play[data-phase=lobby]) { padding-block: 12px }
 }
 
 .tv-toggle { display:flex; align-items:center; gap:10px; font-size:.92rem; cursor:pointer }
-.tv-toggle input { width:22px; height:22px; min-height:0; accent-color:#51409c; margin:0 }
+.tv-toggle small { display:block; font-weight:500; line-height:1.3; margin-top:3px }
+.tv-toggle input { flex-shrink:0; width:22px; height:22px; min-height:0; accent-color:#51409c; margin:0 }
 @media(min-width:1000px) {
   .broadcast { width:min(94%,1700px); grid-template-columns:minmax(0,2.4fr) minmax(300px,1fr) }
   .broadcast .question h1 { font-size:clamp(32px,3.1vw,58px) }

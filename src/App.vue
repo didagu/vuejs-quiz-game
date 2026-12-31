@@ -9,6 +9,8 @@ import QuizRound from './QuizRound.vue'
 import PartySettings from './PartySettings.vue'
 import PartyRound from './PartyRound.vue'
 import { resultTitle } from './results.ts'
+import NearbyHost from './NearbyHost.vue'
+import NearbyRooms from './NearbyRooms.vue'
 import RoomInvite from './RoomInvite.vue'
 import RoomControls from './RoomControls.vue'
 import RoomLeaderboard from './RoomLeaderboard.vue'
@@ -19,11 +21,11 @@ import AnswerReview from './AnswerReview.vue'
 import ScoreShare from './ScoreShare.vue'
 import SocialHome from './SocialHome.vue'
 import { useProgress } from './useProgress.ts'
-import { retryCards, type Result } from './progress.ts'
+import { challengeOutcome, retryCards, type Result } from './progress.ts'
 import { Solo, useSolo } from './solo.ts'
 import { useRoom } from './room.ts'
 
-const { room, error, busy, offline, remaining, enter, send, leave, answer, configure, start } = useRoom()
+const { room, partyRoom, editingParty, error, busy, offline, remaining, enter, send, leave, answer, configure, start } = useRoom()
 const mode = ref<'create' | 'join'>()
 const name = ref('')
 const code = ref('')
@@ -90,7 +92,9 @@ const scores = ref<HTMLDialogElement>()
 const me = computed(() => game.value?.players.find(p => p.id === game.value?.me))
 const onlineCount = computed(() => room.value?.players.filter(p => p.online).length ?? 0)
 const activePlayers = computed(() => room.value?.players.filter(p => p.online && !p.spectator).length ?? 0)
+const shareOnCreate = ref(false)
 const tv = ref(false)
+watch(mode, value => { if (value) shareOnCreate.value = false })
 watch(mode, () => { tv.value = false })
 const reveal = computed(() => game.value?.phase === 'reveal')
 const hadCompany = ref(false)
@@ -311,7 +315,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
         <SocialHome :progress="progress" :disabled="launching || !!setup" :saved="saved"
           @play="playSocial" @retry="retry" @reset="resetProgress"/>
         <button class="action mint" data-testid="create" @click="cancelSolo(); mode='create'"><Plus/><span>Create a room<small>Four editions · 2–12 players</small></span><ArrowRight/></button>
-        <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Enter a friend's room code</small></span><ArrowRight/></button>
+        <button class="action lilac" data-testid="join" @click="cancelSolo(); mode='join'"><DoorOpen/><span>Join a room<small>Find nearby or enter a code</small></span><ArrowRight/></button>
         <button class="action peach" data-testid="solo" :disabled="!!pending" @click="error=''; custom=undefined; startSolo(timed)"><UserRound/><span aria-live="polite">{{ pending ? 'Loading questions…' : 'Quick Play' }}<small>Solo · 10 questions · {{ timed ? '15s each' : 'No timer' }}</small></span><ArrowRight/></button>
         <button class="action setup-trigger" data-testid="custom-solo" aria-haspopup="dialog" @click="openSetup"><SlidersHorizontal/><span>Custom solo<small>Explore packs, topics and settings</small></span><ArrowRight/></button>
       </section>
@@ -322,6 +326,10 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
       <h1 tabindex="-1">{{ mode === 'create' ? 'Create a room' : 'Join a room' }}</h1>
       <label>Display name<input data-testid="name" required maxlength="24" :readonly="busy" v-model.trim="name" @input="error=''" autocomplete="nickname" placeholder="Your name"></label>
       <label v-if="mode==='join'">Room code<input data-testid="code" required maxlength="6" minlength="6" :readonly="busy" v-model.trim="code" @input="error=''" :aria-invalid="!!error && !error.includes('name')" :aria-describedby="error ? 'form-error' : undefined" placeholder="ABC123" style="text-transform:uppercase"></label>
+      <NearbyRooms v-if="mode==='join'" :disabled="busy" @select="code=$event; error=''"/>
+      <label v-else class="tv-toggle"><input data-testid="nearby-create" type="checkbox" v-model="shareOnCreate" :disabled="busy">
+        <span>Show this lobby nearby<small>Share your name and room code within about 200 m until the game starts.</small></span>
+      </label>
       <label class="tv-toggle"><input type="checkbox" v-model="tv" :disabled="busy" data-testid="spectator"> Use this screen as a TV display</label>
       <small v-if="error" id="form-error" role="alert">{{ error }}</small>
       <button class="mint" data-testid="submit" :disabled="busy || !name">{{ mode === 'create' ? 'Create room' : 'Join room' }}<ArrowRight/></button>
@@ -343,7 +351,10 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
       <span v-else>Share the room code so someone can join you.</span>
     </div>
     <section class="panel">
-      <RoomInvite v-if="game.phase === 'lobby'" :code="game.code" :online="onlineCount"/>
+      <RoomInvite v-if="game.phase === 'lobby'" :code="game.code" :online="onlineCount">
+        <NearbyHost v-if="room && room.host===room.me && !offline" :key="room.code" :listed="!!room.nearby"
+          :disabled="busy" :full="room.players.length>=12" :send="send" :auto="shareOnCreate" @consumed="shareOnCreate=false"/>
+      </RoomInvite>
       <div v-else-if="game.phase==='countdown'" class="center" role="status">
         <h1 tabindex="-1">Rematch starts in</h1>
         <strong class="headline" data-testid="rematch">{{ Math.ceil(timeLeft / 1000) || 'Go!' }}</strong>
@@ -354,8 +365,8 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
         <p v-if="game.teams">Blue {{ game.teams[0].score }} · Gold {{ game.teams[1].score }}</p>
         <p v-if="game.coop">{{ game.coop.correct }} of {{ game.coop.attempts }} correct · Target {{ game.coop.goal }}%</p>
         <p v-if="me?.waiting && !game.standings?.some(p=>p.id===game?.me)">You’re in for the next game.</p>
-        <p v-else-if="!me?.spectator">You got {{ (me?.score ?? 0) / 100 }} out of {{ game.review?.filter(r=>r.status!=='waiting').length ?? game.total }} right.</p>
-        <p v-if="run?.kind==='challenge'"><b>{{ (me?.score ?? 0)/100 === run.target ? 'It’s a tie!' : (me?.score ?? 0)/100 > run.target ? 'You won!' : 'Your friend won!' }}</b> Your friend got {{ run.target }}/{{ game.total }}.</p>
+        <p v-else-if="!me?.spectator">You got {{ game.review?.filter(r=>r.status==='correct').length ?? 0 }} out of {{ game.review?.filter(r=>r.status!=='waiting').length ?? game.total }} right.</p>
+        <p v-if="run?.kind==='challenge'"><b>{{ challengeOutcome(run, review ?? []) }}</b> Your friend got {{ run.target }}/{{ game.total }} right<span v-if="run.points !== undefined"> for {{ run.points }} points</span>.</p>
         <p v-if="run?.kind==='daily' && run.practice">Practice complete. Your first score and streak stay the same.</p>
         <ScoreShare v-if="run?.kind==='daily' && progress.daily?.day===run.day" :daily="progress.daily"/>
         <ScoreShare v-if="solo && review && run?.kind!=='retry'" :review="review" :seconds="game.duration/1000"/>
@@ -364,7 +375,7 @@ watch([() => !!setup.value, mode, info, () => game.value?.roundId, () => game.va
       <QuizRound v-else :key="game.roundId" :game="game" :solo="!!solo" :time-left="timeLeft"
         :disabled="busy || offline" @answer="solo ? solo.answer($event) : answer($event)" @next="solo?.next()"/>
       <PartyRound v-if="room && inRound" :room="room" :disabled="busy || offline" @command="send"/>
-      <PartySettings v-if="room && (room.phase==='lobby' || room.phase==='finished')" :room="room" :disabled="busy || offline" @command="send"/>
+      <PartySettings v-if="partyRoom && (partyRoom.phase==='lobby' || partyRoom.phase==='finished')" :room="partyRoom" :disabled="(busy && !editingParty) || offline" @command="send"/>
       <RoomControls v-if="room && (room.phase === 'lobby' || room.phase === 'finished')"
         :room="room" :online-count="activePlayers" :disabled="busy || offline"
         @customize="openSetup" @start="start"/>

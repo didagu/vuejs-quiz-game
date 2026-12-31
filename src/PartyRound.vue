@@ -15,6 +15,7 @@ const me = computed(() => props.room.players.find(p=>p.id===props.room.me))
       <button v-if="room.host===room.me" class="small lilac" :disabled="disabled" @click="emit('command',{type: room.paused?'continue':'pause'})">{{ room.paused?'Continue':'Pause' }}</button>
       <b v-else-if="room.paused">Paused by host</b>
     </div>
+    <small v-if="room.paused" class="pause-info">If everyone disconnects, return to this tab within 24 hours to resume.</small>
     <div class="round-status">
       <b v-if="room.tieBreak">Sudden death</b>
       <b v-if="room.teams">🔵 {{ room.teams[0].score }} · 🟡 {{ room.teams[1].score }}</b>
@@ -26,6 +27,7 @@ const me = computed(() => props.room.players.find(p=>p.id===props.room.me))
 </template>
 
 <style scoped>
+.pause-info { display:block; text-align:center; font-size:.8rem }
 .party-round { margin-top:4px }
 .round-status,.reactions { display:flex; align-items:center; justify-content:center; gap:6px 14px; flex-wrap:wrap; font-size:.89rem }
 .reactions { gap:3px; justify-content:space-between }

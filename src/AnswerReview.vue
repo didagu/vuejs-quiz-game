@@ -14,7 +14,10 @@ const recap = computed(() => {
   const categories = new Map<string, {right:number; total:number}>()
   let right = 0, total = 0, run = 0, best = 0
   for (const item of props.review) {
-    if (item.status === 'waiting') continue
+    if (item.status === 'waiting') {
+      run = 0
+      continue
+    }
     const value = categories.get(item.category) ?? {right:0, total:0}
     total++
     value.total++
@@ -48,7 +51,7 @@ const label = { correct: 'Correct', wrong: 'Incorrect', missed: 'No answer', wai
     </div>
     <small v-if="live && misses.length">Retrying leaves this room and starts solo practice.</small>
     <article v-for="(item, index) in review" v-show="!onlyMisses || isMiss(item)" :key="index">
-      <small><strong :class="item.status">{{ label[item.status] }}</strong> · {{ item.category }}</small>
+      <small><strong :class="item.status">{{ label[item.status] }}</strong><span v-if="item.points"> +{{ item.points }}</span> · {{ item.category }}</small>
       <h3>{{ index + 1 }}. {{ item.prompt }}</h3>
       <img v-if="item.flag" :src="`/flags/${item.flag}.svg`" width="96" :alt="flagDescription(item.flag)">
       <p v-if="item.status==='wrong' && item.choice!==null">You chose {{ item.options[item.choice] }}</p>

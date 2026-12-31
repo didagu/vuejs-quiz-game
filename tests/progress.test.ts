@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deck } from '../shared/questions.ts'
 import { Solo } from '../src/solo.ts'
-import { emptyProgress, record, retryCards, type Result } from '../src/progress.ts'
+import { challengeOutcome, emptyProgress, record, retryCards, type Result } from '../src/progress.ts'
 
 test('recap includes timeouts, wrong picks and correct answers only on finish', () => {
   const cards = deck(3)
@@ -54,4 +54,28 @@ test('duplicate final states and waiting seats do not count. Solo practice retai
   assert.equal(progress.live?.id, '1')
   assert.equal(progress.last?.id, '2')
   assert.equal(Object.keys(progress.questions).length, 2)
+})
+
+test('sitting out breaks a streak without adding an attempt', () => {
+  const progress = emptyProgress()
+  const review: Result[] = deck(3).map(c => ({ ...c, choice: c.correct, answer: c.options[c.correct], status: 'correct' }))
+  review[1].status = 'waiting'
+  record(progress, review, 'waiting', true)
+  assert.equal(progress.best, 1)
+  assert.deepEqual(progress.answers, { right: 2, total: 2 })
+})
+
+test('daily saves points separately and challenges compare legacy links by correct count', () => {
+  const progress = emptyProgress()
+  const review: Result[] = deck(2).map(c => ({ ...c, choice: c.correct, answer: c.options[c.correct], status: 'correct', points: 135 }))
+  const daily = { kind: 'daily', day: '2026-12-01' } as const
+  record(progress, review, 'first', false, daily)
+  record(progress, review.map(r => ({ ...r, points: 200 })), 'practice', false, daily)
+  assert.equal(progress.daily?.score, 2)
+  assert.equal(progress.daily?.points, 270)
+  const link = { kind: 'challenge', target: 2 } as const
+  assert.equal(challengeOutcome(link, review), 'It’s a tie!')
+  assert.equal(challengeOutcome({ ...link, points: 270 }, review), 'It’s a tie!')
+  assert.equal(challengeOutcome({ ...link, points: 269 }, review), 'You won!')
+  assert.equal(challengeOutcome({ ...link, points: 271 }, review), 'Your friend won!')
 })

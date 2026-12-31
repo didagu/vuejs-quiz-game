@@ -20,7 +20,7 @@ test('the deck samples distinct questions and preserves each answer when shuffle
 })
 
 test('solo ignores invalid choices, prevents duplicate scoring and resets each round', () => {
-  const quiz = new Solo()
+  const quiz = new Solo(false, () => 0)
   const original = deck(24).find(card => card.prompt === quiz.state.question?.prompt)!
   const answer = quiz.state.question!.options.indexOf(original.options[original.correct])
 
@@ -35,7 +35,7 @@ test('solo ignores invalid choices, prevents duplicate scoring and resets each r
   assert.equal(quiz.state.phase, 'reveal')
   assert.equal(quiz.state.choice, answer)
   assert.equal(quiz.state.correct, answer)
-  assert.equal(quiz.state.players[0].score, 100)
+  assert.equal(quiz.state.players[0].score, 200)
 
   quiz.next()
   assert.equal(quiz.state.round, 2)
@@ -46,7 +46,7 @@ test('solo ignores invalid choices, prevents duplicate scoring and resets each r
 })
 
 test('solo finishes only after the tenth reveal and preserves the final score', () => {
-  const quiz = new Solo()
+  const quiz = new Solo(false, () => 0)
   const cards = deck(24)
   for (let round = 1; round <= 10; round += 1) {
     const question = quiz.state.question!
@@ -61,7 +61,44 @@ test('solo finishes only after the tenth reveal and preserves the final score', 
   quiz.next()
   assert.equal(quiz.state.phase, 'finished')
   assert.equal(quiz.state.round, 10)
-  assert.equal(quiz.state.players[0].score, 500)
+  assert.equal(quiz.state.players[0].score, 1000)
+})
+
+test('timed solo scales bonuses to the chosen duration and awards zero on wrong or missed answers', () => {
+  let now = 500
+  const cards = deck(3)
+  const quiz = new Solo(30, () => now, cards)
+  now += 15_000
+  quiz.answer(cards[0].correct)
+  assert.equal(quiz.state.points, 150)
+  quiz.next()
+  assert.equal(quiz.state.points, undefined)
+  quiz.answer((cards[1].correct + 1) % 4)
+  assert.equal(quiz.state.points, 0)
+  quiz.next()
+  now += 30_000
+  quiz.expire()
+  assert.equal(quiz.state.points, 0)
+  quiz.next()
+  assert.equal(quiz.state.players[0].score, 150)
+  assert.deepEqual(quiz.state.review?.map(r => [r.status, r.points]), [['correct', 150], ['wrong', 0], ['missed', 0]])
+})
+
+test('untimed daily, challenge and retry rounds each get a fresh 15-second bonus window', () => {
+  for (const run of [{ kind: 'daily', day: '2026-01-01' }, { kind: 'challenge', target: 2 }, { kind: 'retry' }] as const) {
+    let now = 100
+    const cards = deck(3)
+    const quiz = new Solo(false, () => now, cards, undefined, run)
+    for (const [i, delay] of [7500, 15_000, 60_000].entries()) {
+      now += delay
+      quiz.answer(cards[i].correct)
+      assert.equal(quiz.state.points, i === 0 ? 150 : 100)
+      quiz.next()
+    }
+    assert.equal(quiz.state.players[0].score, 350)
+    assert.deepEqual(quiz.state.review?.map(r => r.points), [150, 100, 100])
+    assert(quiz.state.review?.every(r => r.status === 'correct'))
+  }
 })
 
 test('timed solo reveals at the deadline and starts a fresh clock on Next', () => {
@@ -141,7 +178,8 @@ test('solo uses API questions, shuffles answers safely and avoids repeats on rep
       assert.equal(quiz.state.explanation, 'C is correct.')
       quiz.next()
     }
-    assert.equal(quiz.state.players[0].score, 1000)
+    assert.equal(quiz.state.review?.filter(r => r.status === 'correct').length, 10)
+    assert.equal(quiz.state.players[0].score, quiz.state.review?.reduce((sum, r) => sum + r.points!, 0))
   }
   assert.equal(request.mock.calls[0].arguments[0], '/api/solo')
   assert.equal(prompts.size, 20)
@@ -247,7 +285,8 @@ test('a custom quiz offers the actual distinct match count and starts the timer 
     quiz.next()
   }
   quiz.next()
-  assert.equal(quiz.state.players[0].score, 200)
+  assert.equal(quiz.state.review?.filter(r => r.status === 'correct').length, 2)
+  assert.equal(quiz.state.players[0].score, quiz.state.review?.reduce((sum, r) => sum + r.points!, 0))
   assert.equal(request.mock.callCount(), 1)
   const { attemptId } = events[0]
   assert.match(attemptId, /^[a-f\d-]{36}$/i)
